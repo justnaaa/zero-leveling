@@ -1,6 +1,6 @@
 # EPISODE 08: Tiga Bayangan
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana
 - **Durasi Target:** ± 80 detik (01:20)
 - **Sambungan Langsung:** Raka tergantung di udara dengan pergelangan tangan terkunci oleh rantai sayap Korgath.

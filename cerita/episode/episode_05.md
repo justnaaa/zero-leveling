@@ -1,6 +1,6 @@
 # EPISODE 05: Aturan Penjara Bayangan
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana
 - **Durasi Target:** ± 75 detik (01:15)
 - **Sambungan Langsung:** Raka, Mina, dan Fenrir baru saja melangkah keluar dari portal ungu di dalam Lantai 1 Menara Gerhana.

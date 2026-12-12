@@ -1,7 +1,7 @@
 import { SoundSystem } from './audio.js';
 import { InputController } from './input.js';
 import { SpriteBank } from './sprites.js';
-import { HEROES, SEASONS, STAGES, SHOP_ITEMS } from './data.js';
+import { HEROES, SEASONS, STAGES, SHOP_ITEMS, RELICS } from './data.js';
 import { GameEngine } from './engine.js';
 import { CoopSession } from './net.js';
 
@@ -16,17 +16,33 @@ function loadSave() {
     bestKills: 0,
     playerName: 'Pemburu',
     autoUpgrade: false,
+    haptic: true,
+    relics: [],
+    equippedRelics: [],
     shop: { hp: 0, atk: 0, spd: 0, xp: 0 },
   };
   try {
     const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem('peringkat_nol_rpg_save_v1');
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
+    const unlockedStage = Math.max(0, Math.min(STAGES.length - 1, Number(parsed.unlockedStage) || 0));
+    const heroSet = new Set(
+      Array.isArray(parsed.storyHeroes) && parsed.storyHeroes.length ? parsed.storyHeroes : ['raka']
+    );
+    STAGES.forEach((st) => {
+      if (st.unlockHero && st.index < unlockedStage) heroSet.add(st.unlockHero);
+    });
+    const validRelics = new Set(RELICS.map((r) => r.id));
+    const ownedRelics = (Array.isArray(parsed.relics) ? parsed.relics : []).filter((id) => validRelics.has(id));
+    const equipped = (Array.isArray(parsed.equippedRelics) ? parsed.equippedRelics : [])
+      .filter((id) => ownedRelics.includes(id))
+      .slice(0, 2);
     return {
-      unlockedStage: Math.max(0, Math.min(STAGES.length - 1, Number(parsed.unlockedStage) || 0)),
-      storyHeroes: Array.isArray(parsed.storyHeroes) && parsed.storyHeroes.length
-        ? parsed.storyHeroes
-        : ['raka'],
+      unlockedStage,
+      haptic: parsed.haptic !== false,
+      relics: ownedRelics,
+      equippedRelics: equipped,
+      storyHeroes: [...heroSet].filter((h) => HEROES[h]),
       shards: Math.max(0, Math.floor(Number(parsed.shards) || 0)),
       bestWave: Math.max(0, Math.floor(Number(parsed.bestWave) || 0)),
       bestKills: Math.max(0, Math.floor(Number(parsed.bestKills) || 0)),
@@ -100,6 +116,7 @@ class AppController {
       onBroadcastMatchEnd: (res) => this.coop.broadcastMatchEnd(res),
     });
     this.engine.setAutoUpgrade(this.save.autoUpgrade);
+    this.sound.setHaptic(this.save.haptic);
 
     this.dialogueQueue = [];
     this.dialogueDoneCb = null;
@@ -169,6 +186,9 @@ class AppController {
       hudShards: document.getElementById('hudShards'),
       hudBuffStrip: document.getElementById('hudBuffStrip'),
       btnSound: document.getElementById('btnSound'),
+      btnHaptic: document.getElementById('btnHaptic'),
+      relicGrid: document.getElementById('relicGrid'),
+      relicSlotInfo: document.getElementById('relicSlotInfo'),
       btnPause: document.getElementById('btnPause'),
 
       coopUpgradeBar: document.getElementById('coopUpgradeBar'),
@@ -313,6 +333,13 @@ class AppController {
     this.el.btnSound.addEventListener('click', () => {
       const muted = this.sound.toggleMute();
       this.el.btnSound.textContent = muted ? '🔇' : '🔊';
+    });
+
+    this.el.btnHaptic.textContent = this.save.haptic ? '📳' : '📴';
+    this.el.btnHaptic.addEventListener('click', () => {
+      this.save.haptic = this.sound.toggleHaptic();
+      this.el.btnHaptic.textContent = this.save.haptic ? '📳' : '📴';
+      writeSave(this.save);
     });
 
     this.el.btnAutoUpg.addEventListener('click', () => {
@@ -502,17 +529,21 @@ class AppController {
     if (!this.save.storyHeroes.includes(this.selectedStoryHero)) {
       this.selectedStoryHero = 'raka';
     }
-    this.el.storyHeroBar.innerHTML = `<span>Karakter Story Terbuka:</span>`;
-    this.save.storyHeroes.forEach((hid) => {
-      const h = HEROES[hid];
-      if (!h) return;
+    this.el.storyHeroBar.innerHTML = `<span>Pilih Hero (8 total):</span>`;
+    Object.values(HEROES).forEach((h) => {
+      const owned = this.save.storyHeroes.includes(h.id);
       const chip = document.createElement('button');
-      chip.className = `story-hero-chip ${this.selectedStoryHero === hid ? 'active' : ''}`;
-      chip.textContent = `${h.attackIcon} ${h.name}`;
-      chip.addEventListener('click', () => {
-        this.selectedStoryHero = hid;
-        this.renderMenu();
-      });
+      chip.className = `story-hero-chip ${this.selectedStoryHero === h.id ? 'active' : ''} ${owned ? '' : 'locked'}`;
+      if (owned) {
+        chip.textContent = `${h.attackIcon} ${h.name}`;
+        chip.addEventListener('click', () => {
+          this.selectedStoryHero = h.id;
+          this.renderMenu();
+        });
+      } else {
+        chip.textContent = `🔒 ${h.name} (${h.unlockSeason || '?'})`;
+        chip.disabled = true;
+      }
       this.el.storyHeroBar.appendChild(chip);
     });
 
@@ -597,6 +628,53 @@ class AppController {
       }
       this.el.shopGrid.appendChild(card);
     });
+
+    // 5. Koleksi Pusaka Bos (max 2 dipasang)
+    this._renderRelicGrid();
+
+    // 6. Co-op hero select (8 hero)
+    if (this.el.coopHeroSelect.options.length !== Object.keys(HEROES).length) {
+      const cur = this.el.coopHeroSelect.value || 'raka';
+      this.el.coopHeroSelect.innerHTML = Object.values(HEROES)
+        .map((h) => `<option value="${h.id}">${h.name} (${h.role})</option>`)
+        .join('');
+      this.el.coopHeroSelect.value = HEROES[cur] ? cur : 'raka';
+    }
+  }
+
+  _renderRelicGrid() {
+    const eq = this.save.equippedRelics;
+    this.el.relicSlotInfo.textContent = `Terpasang ${eq.length}/2 • Dimiliki ${this.save.relics.length}/${RELICS.length}`;
+    this.el.relicGrid.innerHTML = '';
+    RELICS.forEach((r) => {
+      const owned = this.save.relics.includes(r.id);
+      const on = eq.includes(r.id);
+      const card = document.createElement('div');
+      card.className = `shop-card relic-card ${owned ? '' : 'relic-locked'} ${on ? 'relic-on' : ''}`;
+      card.innerHTML = `
+        <div>
+          <h4>${owned ? r.icon : '🔒'} ${owned ? r.name : '???'}</h4>
+          <p>${owned ? r.desc : r.source}</p>
+        </div>
+        <button class="${owned ? (on ? 'secondary-btn' : 'primary-btn') : 'ghost-btn'}" ${owned ? '' : 'disabled'} style="width:100%;padding:7px;">
+          ${owned ? (on ? 'LEPAS' : 'PASANG') : 'TERKUNCI'}
+        </button>`;
+      if (owned) {
+        card.querySelector('button').addEventListener('click', () => {
+          if (on) {
+            this.save.equippedRelics = eq.filter((id) => id !== r.id);
+          } else if (eq.length < 2) {
+            this.save.equippedRelics = [...eq, r.id];
+          } else {
+            this.save.equippedRelics = [eq[1], r.id];
+          }
+          writeSave(this.save);
+          this.sound.hapticTap();
+          this.renderMenu();
+        });
+      }
+      this.el.relicGrid.appendChild(card);
+    });
   }
 
   launchGame(cfg) {
@@ -625,6 +703,8 @@ class AppController {
       stageIndex: cfg.stageIndex,
       heroId: hero.id,
       shopLevels: this.save.shop,
+      equippedRelics: this.save.equippedRelics,
+      ownedRelics: this.save.relics,
       coop: cfg.coop || null,
     });
 
@@ -783,6 +863,12 @@ class AppController {
     this.el.coopUpgradeBar.classList.add('hidden');
     const stageObj = STAGES[res.stageIndex ?? res.stage?.index ?? 0] || STAGES[0];
     this.save.shards += res.shards;
+    let newRelic = null;
+    if (res.droppedRelicId && !this.save.relics.includes(res.droppedRelicId)) {
+      this.save.relics.push(res.droppedRelicId);
+      newRelic = RELICS.find((r) => r.id === res.droppedRelicId) || null;
+      if (newRelic && this.save.equippedRelics.length < 2) this.save.equippedRelics.push(newRelic.id);
+    }
     if (res.mode === 'free') {
       this.save.bestWave = Math.max(this.save.bestWave, res.wave);
       this.save.bestKills = Math.max(this.save.bestKills, res.kills);
@@ -807,7 +893,7 @@ class AppController {
         this.el.resultTitle.textContent = 'KEMENANGAN GERHANA';
         this.el.resultDesc.textContent = stageObj.index < STAGES.length - 1
           ? `Lantai berhasil diamankan! Lanjut menuju ${STAGES[stageObj.index + 1].num}: ${STAGES[stageObj.index + 1].name}.`
-          : 'Selamat! Kamu telah menamatkan seluruh 5 Season (50 Chapter) Peringkat Nol!';
+          : 'Selamat! Kamu telah menamatkan seluruh 5 Season (50 Chapter) Zero Leveling!';
         if (res.mode === 'story' && stageObj.index < STAGES.length - 1 && canHostAdvance) {
           this.el.btnNextStage.classList.remove('hidden');
         } else {
@@ -827,6 +913,8 @@ class AppController {
         <div>Zombie Terbasmi: <strong>${res.kills}</strong></div>
         <div>Soul Shards: <strong style="color:#38bdf8">+◆ ${res.shards}</strong></div>
         <div>Total Shards: <strong>◆ ${this.save.shards}</strong></div>
+        ${newRelic ? `<div style="grid-column:1/-1;color:#fde047;text-align:center;">🏺 PUSAKA BARU: <strong>${newRelic.icon} ${newRelic.name}</strong><br/><small>${newRelic.desc}</small></div>` : ''}
+        ${res.victory && stageObj.unlockHero && HEROES[stageObj.unlockHero] ? `<div style="grid-column:1/-1;color:#4ade80;text-align:center;">🎉 HERO BARU TERBUKA: <strong>${HEROES[stageObj.unlockHero].name}</strong></div>` : ''}
       `;
       this.el.resultModal.classList.remove('hidden');
     };

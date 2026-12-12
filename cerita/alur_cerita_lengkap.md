@@ -1,5 +1,5 @@
 # ALUR CERITA LENGKAP (ARC 1 – TAMAT)
-## Seri: *PERINGKAT NOL: Gerbang yang Memilih Pecundang*
+## Seri: *ZERO LEVELING: Gerbang yang Memilih Pecundang*
 
 > **Format Produksi:** Anime *Leveling* & *Dark Fantasy* bergaya **Kartun 3D Sinematik** (`9:16`), durasi **65–85 detik per episode**.  
 > **Target Total Cerita:** **5 Arc (± 50 Episode)** dari awal kebangkitan hingga penutupan tuntas (*Ending*).  

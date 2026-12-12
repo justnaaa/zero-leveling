@@ -1,13 +1,13 @@
-# PERINGKAT NOL (Zero Leveling) — Universe & 16-Bit Pixel Action RPG
+# ZERO LEVELING — Universe & 16-Bit Pixel Action RPG
 
-Proyek cerita orisinal anime *Dark Fantasy Leveling* (**Peringkat Nol: Gerbang yang Memilih Pecundang**) beserta game web **16-Bit Pixel Action RPG (Solo & 2–4 Player WebRTC Co-op)** yang siap dimainkan di Mobile maupun PC dan di-deploy gratis ke **Vercel**.
+Proyek cerita orisinal anime *Dark Fantasy Leveling* (**Zero Leveling: Gerbang yang Memilih Pecundang**) beserta game web **16-Bit Pixel Action RPG (Solo & 2–4 Player WebRTC Co-op)** yang siap dimainkan di Mobile maupun PC dan di-deploy gratis ke **Vercel**.
 
 ---
 
 ## Struktur Proyek
 - [`cerita/`](./cerita) — Alur lengkap 5 Arc (Episode 1–50) & naskah detail Episode 1–10.
 - [`karakter/`](./karakter) — Desain visual karakter, matriks suara, dan *reference sheets* (Raka, Mina, Kael, Garan, Vael, Fenrir, Korgath, Shadow Jailer, & Sistem ECLIPSE).
-- [`game/`](./game) — Game Web **PERINGKAT NOL: Eclipse Breach** (*Mobile-first 16-Bit Pixel Action RPG*).
+- [`game/`](./game) — Game Web **ZERO LEVELING: Eclipse Breach** (*Mobile-first 16-Bit Pixel Action RPG*).
 
 ---
 

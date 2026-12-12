@@ -38,5 +38,5 @@ http.createServer((req, res) => {
     fs.createReadStream(filePath).pipe(res);
   });
 }).listen(PORT, () => {
-  console.log(`Peringkat Nol Pixel RPG running at http://localhost:${PORT}`);
+  console.log(`Zero Leveling Pixel RPG running at http://localhost:${PORT}`);
 });

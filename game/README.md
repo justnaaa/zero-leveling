@@ -1,6 +1,6 @@
-# PERINGKAT NOL: Eclipse Breach — Pixel Action RPG (Solo & Co-op)
+# ZERO LEVELING: Eclipse Breach — Pixel Action RPG (Solo & Co-op)
 
-Game web *16-Bit Dark Fantasy Pixel Action RPG* (Mobile & PC) yang mengadaptasi karakter dan seluruh alur cerita **Peringkat Nol: Gerbang yang Memilih Pecundang**.
+Game web *16-Bit Dark Fantasy Pixel Action RPG* (Mobile & PC) yang mengadaptasi karakter dan seluruh alur cerita **Zero Leveling: Gerbang yang Memilih Pecundang**.
 
 ## Fitur Utama
 - **Story Mode 5 Season Penuh (50 Chapter Tersambung):**

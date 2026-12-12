@@ -1,6 +1,6 @@
 # EPISODE 10: Dua Sisi Gerhana (Finale Arc 1)
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana (Episode Penutup Arc 1)
 - **Durasi Target:** ± 85 detik (01:25)
 - **Sambungan Langsung:** Raka baru saja menyaksikan lewat proyeksi air bahwa Kael menyerang kota asal dengan kekuatan hitam dari Vael.

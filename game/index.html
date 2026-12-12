@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0d0a18" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>PERINGKAT NOL: Eclipse Breach — Pixel Action RPG</title>
+  <title>ZERO LEVELING: Eclipse Breach — Pixel Action RPG</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
@@ -50,6 +50,7 @@
               <span class="shard-icon">◆</span>
               <span id="hudShards">0</span>
             </div>
+            <button id="btnHaptic" class="icon-btn" aria-label="Getar">📳</button>
             <button id="btnSound" class="icon-btn" aria-label="Suara">🔊</button>
             <button id="btnPause" class="icon-btn" aria-label="Pause">⏸</button>
           </div>
@@ -127,8 +128,8 @@
           <div class="eclipse-emblem">◐</div>
           <div>
             <div class="subtitle-eyebrow">16-BIT DARK FANTASY ACTION RPG • SOLO &amp; CO-OP</div>
-            <h1 class="game-title">PERINGKAT NOL</h1>
-            <div class="game-subtitle">5 SEASON STORY • ZOMBIE DUNGEON • MABAR P2P</div>
+            <h1 class="game-title">ZERO LEVELING</h1>
+            <div class="game-subtitle">5 SEASON STORY • LABIRIN DUNGEON • 8 HERO • MABAR P2P</div>
           </div>
         </div>
 
@@ -150,7 +151,7 @@
         <!-- FREE PLAY PANEL -->
         <div id="panelFree" class="tab-content hidden">
           <p class="mode-desc">
-            <strong>Semua 4 karakter langsung terbuka!</strong> Pilih pemburu favoritmu, tembus <em>Breach Gate</em>, dan hadapi gelombang zombie tanpa batas.
+            <strong>Semua 8 karakter langsung terbuka!</strong> Pilih pemburu favoritmu, tembus <em>Breach Gate</em>, dan hadapi gelombang zombie tanpa batas.
           </p>
           <div id="freeHeroGrid" class="hero-grid"></div>
           <div class="free-launch-row">
@@ -242,6 +243,12 @@
           </div>
           <p class="mode-desc">Upgrade permanen berlaku di seluruh 5 Season Story Mode, Free Play, &amp; Mabar Co-op.</p>
           <div id="shopGrid" class="shop-grid"></div>
+          <div class="shop-header-row" style="margin-top:6px;">
+            <strong style="color:#fde047;">🏺 Koleksi Pusaka Bos (pasang maks. 2)</strong>
+            <span id="relicSlotInfo" style="font-size:11px;color:#cbd5e1;"></span>
+          </div>
+          <p class="mode-desc">Pusaka dijatuhkan Bos Season (Ch.2, 10, 13, 20, 24, 30, 40, 45, 50) dan berlaku permanen di semua mode.</p>
+          <div id="relicGrid" class="shop-grid"></div>
         </div>
 
         <div class="controls-footer">

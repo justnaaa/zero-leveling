@@ -1,6 +1,6 @@
 # EPISODE 09: Harga Ambisi Kael
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana
 - **Durasi Target:** ± 80 detik (01:20)
 - **Sambungan Langsung:** Kael di puncak menara kota baru saja menerima tawaran kekuatan gelap dari Vael.

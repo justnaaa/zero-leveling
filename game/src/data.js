@@ -83,6 +83,7 @@ export const HEROES = {
     name: 'GARAN',
     title: 'Veteran Singa Emas',
     role: 'Tank Lancer & Aegis',
+    unlockSeason: 'S1 • Ch.8',
     portrait: './assets/portraits/garan.png',
     sprite: 'garan',
     attackType: 'melee_spear',
@@ -100,7 +101,107 @@ export const HEROES = {
     skillCd: 7.0,
     ultiCd: 14.5,
     color: '#86efac',
-    desc: 'HP tebal & jangkauan tombak panjang dengan knockback kuat. Skill Aegis memulihkan HP & mendorong zombie!',
+    desc: 'HP tebal & jangkauan tombak panjang dengan knockback kuat. Skill Aegis memulihkan HP tim!',
+  },
+  nyxara: {
+    id: 'nyxara',
+    name: 'NYXARA',
+    title: 'Putri Labirin Cermin',
+    role: 'Mirror Laser Mage (S2)',
+    unlockSeason: 'S2 • Ch.13',
+    portrait: './assets/portraits/nyxara.png',
+    sprite: 'nyxara',
+    attackType: 'ranged_bow',
+    attackIcon: '🪞',
+    skillIcon: '💎',
+    skillName: 'PRISMA',
+    ultiIcon: '❄️',
+    ultiName: 'KRISTAL',
+    baseHp: 124,
+    baseAtk: 25,
+    baseSpeed: 210,
+    attackInterval: 0.33,
+    attackRange: 360,
+    dashCd: 2.3,
+    skillCd: 5.5,
+    ultiCd: 12.0,
+    color: '#38bdf8',
+    desc: 'Penyihir Cermin Season 2! Menembakkan laser kristal cepat, Skill Prisma & Ulti Ledakan 16 Kristal Es!',
+  },
+  damian: {
+    id: 'damian',
+    name: 'DAMIAN',
+    title: 'Ketua Asosiasi Rank-S',
+    role: 'Thunder Paladin (S3)',
+    unlockSeason: 'S3 • Ch.24',
+    portrait: './assets/portraits/damian.png',
+    sprite: 'damian',
+    attackType: 'melee_wide',
+    attackIcon: '🔨',
+    skillIcon: '⚡',
+    skillName: 'PETIR',
+    ultiIcon: '🌩️',
+    ultiName: 'BADAI',
+    baseHp: 172,
+    baseAtk: 30,
+    baseSpeed: 188,
+    attackInterval: 0.40,
+    attackRange: 104,
+    dashCd: 2.8,
+    skillCd: 6.0,
+    ultiCd: 13.5,
+    color: '#facc15',
+    desc: 'Paladin Rank-S Season 3! Hantaman Palu Petir menyambar musuh berantai & Ulti memanggil Badai Kilat!',
+  },
+  ignis: {
+    id: 'ignis',
+    name: 'IGNIS',
+    title: 'Jenderal Naga Tulang',
+    role: 'Necro-Dragon Knight (S3)',
+    unlockSeason: 'S3 • Ch.29',
+    portrait: './assets/portraits/ignis.png',
+    sprite: 'ignis',
+    attackType: 'ranged_bow',
+    attackIcon: '🐉',
+    skillIcon: '🟢',
+    skillName: 'NAPAS',
+    ultiIcon: '☄️',
+    ultiName: 'METEOR',
+    baseHp: 168,
+    baseAtk: 29,
+    baseSpeed: 192,
+    attackInterval: 0.38,
+    attackRange: 310,
+    dashCd: 2.7,
+    skillCd: 5.8,
+    ultiCd: 13.5,
+    color: '#4ade80',
+    desc: 'Jenderal Naga Season 3! Menyemburkan bola api zamrud penembus & Ulti menjatuhkan Meteor Naga!',
+  },
+  vael: {
+    id: 'vael',
+    name: 'VAEL',
+    title: 'Wadah Kosong Pertama',
+    role: 'Celestial Time Arbiter (S5)',
+    unlockSeason: 'S5 • Ch.45',
+    portrait: './assets/portraits/vael.png',
+    sprite: 'vael',
+    attackType: 'ranged_bow',
+    attackIcon: '✨',
+    skillIcon: '☀️',
+    skillName: 'CAHAYA',
+    ultiIcon: '⏳',
+    ultiName: 'BEKU WAKTU',
+    baseHp: 158,
+    baseAtk: 33,
+    baseSpeed: 214,
+    attackInterval: 0.31,
+    attackRange: 380,
+    dashCd: 2.2,
+    skillCd: 5.5,
+    ultiCd: 14.0,
+    color: '#fde047',
+    desc: 'Karakter Legendaris Season 5! Menembakkan tombak cahaya emas & Ulti MEMBEKUKAN WAKTU semua musuh!',
   },
 };
 
@@ -401,6 +502,115 @@ export const UPGRADES = [
   },
 ];
 
+export const RELICS = [
+  {
+    id: 'fang_obsidian',
+    icon: '🐺',
+    name: 'Taring Obsidian',
+    dropChapter: 1, // Ch. 2 (index 1)
+    source: 'Drop Bos Ch.2 (Obsidian Hound)',
+    desc: 'Crit Chance +15% & otomatis mulai bersama 1 Serigala Bayangan Fenrir!',
+    applyStart: (p, game) => {
+      p.critChance = Math.min(0.9, p.critChance + 0.15);
+      game.spawnPermanentWolf(p, false);
+    },
+  },
+  {
+    id: 'heart_korgath',
+    icon: '⛓️',
+    name: 'Jantung Besi Korgath',
+    dropChapter: 9, // Ch. 10 (Finale S1)
+    source: 'Drop Finale Season 1 (Korgath)',
+    desc: 'Max HP +65 & kurangi semua damage musuh sebesar -12%.',
+    applyStart: (p) => {
+      p.maxHp += 65;
+      p.hp += 65;
+      p.dmgReduction = Math.min(0.68, p.dmgReduction + 0.12);
+    },
+  },
+  {
+    id: 'prism_nyxara',
+    icon: '🪞',
+    name: 'Prisma Ratu Cermin',
+    dropChapter: 12, // Ch. 13
+    source: 'Drop Bos Ch.13 (Nyxara)',
+    desc: 'Setiap serangan ke-3 (Finisher) menembakkan 2 laser kristal tambahan!',
+    applyStart: (p) => { p.hasPrismRelic = true; },
+  },
+  {
+    id: 'ember_kael',
+    icon: '🔥',
+    name: 'Inti Bara Kael',
+    dropChapter: 19, // Ch. 20 (Finale S2)
+    source: 'Drop Finale Season 2 (Kael)',
+    desc: 'Semua Damage meningkat +25% & Lifesteal +2 HP tiap kill.',
+    applyStart: (p) => {
+      p.atkMult += 0.25;
+      p.lifeOnKill += 2;
+    },
+  },
+  {
+    id: 'thunder_seal',
+    icon: '⚡',
+    name: 'Lencana Petir Rank-S',
+    dropChapter: 23, // Ch. 24
+    source: 'Drop Bos Ch.24 (Perpustakaan Abu)',
+    desc: 'Kecepatan Serang +22% & serangan memicu sambaran petir!',
+    applyStart: (p) => {
+      p.atkSpeedMult += 0.22;
+      p.upgradeStacks.atk_up = Math.max(p.upgradeStacks.atk_up || 0, 3);
+    },
+  },
+  {
+    id: 'crown_ignis',
+    icon: '🐉',
+    name: 'Mahkota Naga Ignis',
+    dropChapter: 29, // Ch. 30 (Finale S3)
+    source: 'Drop Finale Season 3 (Ch.30)',
+    desc: 'Mulai setiap stage langsung dengan +2 Bilah Orbit Gerhana!',
+    applyStart: (p) => { p.orbitBlades = Math.min(6, p.orbitBlades + 2); },
+  },
+  {
+    id: 'soul_arrow',
+    icon: '🏹',
+    name: 'Panah Jiwa Murni',
+    dropChapter: 39, // Ch. 40 (Finale S4)
+    source: 'Drop Finale Season 4 (Ch.40)',
+    desc: 'Kecepatan Gerak +16%, Radius Magnet XP +90, & Bonus XP +25%!',
+    applyStart: (p) => {
+      p.speedMult += 0.16;
+      p.pickupRadius += 90;
+      p.xpMult += 0.25;
+    },
+  },
+  {
+    id: 'mask_vael',
+    icon: '⏳',
+    name: 'Topeng Retak Vael',
+    dropChapter: 44, // Ch. 45
+    source: 'Drop Bos Ch.45 (Vael)',
+    desc: 'Cooldown semua Skill, Ulti, & Dash lebih cepat 25%!',
+    applyStart: (p) => {
+      p.cdr = Math.min(0.6, p.cdr + 0.25);
+      p.dashCdr = Math.min(0.65, p.dashCdr + 0.25);
+    },
+  },
+  {
+    id: 'core_architect',
+    icon: '◐',
+    name: 'Cincin Kosmik Architect',
+    dropChapter: 49, // Ch. 50 (Tamat)
+    source: 'Drop Grand Finale Ch.50 (Architect Core)',
+    desc: ' Pusaka Tertinggi: ATK +35%, Max HP +80, & Overdrive 2x lebih cepat!',
+    applyStart: (p) => {
+      p.atkMult += 0.35;
+      p.maxHp += 80;
+      p.hp += 80;
+      p.feverGainMult = 2.0;
+    },
+  },
+];
+
 export const SHOP_ITEMS = [
   {
     id: 'hp',
@@ -609,10 +819,11 @@ const CHAPTER_SPECS = [
     post: [{ speaker: 'RAKA', portrait: './assets/portraits/raka.png', text: 'Bidikan yang bagus, Mina. Cermin bagian barat mulai retak!' }],
   },
   {
-    s: 2, c: 3, name: 'Takhta Ratu Cermin', bossId: 'boss_nyxara', portrait: './assets/portraits/sistem.png',
+    s: 2, c: 3, name: 'Takhta Ratu Cermin', bossId: 'boss_nyxara', portrait: './assets/portraits/nyxara.png',
+    unlockHero: 'nyxara',
     mix: [['spitter', 'brute'], ['spitter', 'exploder', 'runner']],
     pre: [{ speaker: 'RAKA', portrait: './assets/portraits/raka.png', text: 'Itu pusat ilusinya—Nyxara, Ratu Cermin! Fenrir, menyatulah dengan belatiku: [Sinkronisasi Bayangan]!' }],
-    post: [{ speaker: 'SISTEM ECLIPSE', portrait: './assets/portraits/sistem.png', text: 'Nyxara ditaklukkan! Jalan menuju Lantai 3 telah terbuka.' }],
+    post: [{ speaker: 'SISTEM ECLIPSE', portrait: './assets/portraits/nyxara.png', text: 'Nyxara ditaklukkan dan bersumpah membantu Wadah Kosong! (Karakter Baru Season 2: NYXARA Terbuka!)' }],
   },
   {
     s: 2, c: 4, name: 'Lorong Ksatria Kembar', bossId: 'boss_jailer', portrait: './assets/portraits/garan.png',
@@ -681,10 +892,11 @@ const CHAPTER_SPECS = [
     post: [{ speaker: 'RAKA', portrait: './assets/portraits/raka.png', text: 'Itu baru bayangan luarnya. Wujud asli sang jenderal naga menunggu di Lantai 6.' }],
   },
   {
-    s: 3, c: 4, name: 'Perpustakaan Abu Lt. 5', bossId: 'boss_nyxara', portrait: './assets/portraits/sistem.png',
+    s: 3, c: 4, name: 'Perpustakaan Abu Lt. 5', bossId: 'boss_nyxara', portrait: './assets/portraits/damian.png',
+    unlockHero: 'damian',
     mix: [['runner', 'spitter'], ['brute', 'spitter', 'runner']],
-    pre: [{ speaker: 'SISTEM ECLIPSE', portrait: './assets/portraits/sistem.png', text: 'Memasuki Lantai 5: Perpustakaan Abu. Rekaman sejarah 1.000 tahun tersimpan di aula tengah.' }],
-    post: [{ speaker: 'MINA', portrait: './assets/portraits/mina.png', text: 'Lihat prasasti kuno di dinding ini... ada simbol angka nol persis seperti di tanganmu!' }],
+    pre: [{ speaker: 'DAMIAN (KETUA RANK-S)', portrait: './assets/portraits/damian.png', text: 'Aku Damian, Ketua Asosiasi Pemburu. Melihat tekadmu menyelamatkan kota, Palu Petirku kini bertarung bersamamu!' }],
+    post: [{ speaker: 'MINA', portrait: './assets/portraits/mina.png', text: 'Ketua Damian bergabung! (Karakter Baru Season 3: DAMIAN Terbuka!)' }],
   },
   {
     s: 3, c: 5, name: 'Prasasti Wadah Pertama', bossId: 'boss_nyxara', portrait: './assets/portraits/sistem.png',
@@ -714,10 +926,11 @@ const CHAPTER_SPECS = [
     post: [{ speaker: 'SISTEM ECLIPSE', portrait: './assets/portraits/sistem.png', text: 'Zirah tulang Ignis retak! Satu serangan penghabisan lagi untuk menundukkannya!' }],
   },
   {
-    s: 3, c: 9, name: 'Penaklukan Naga Bayangan', bossId: 'boss_ignis', portrait: './assets/portraits/raka.png',
+    s: 3, c: 9, name: 'Penaklukan Naga Bayangan', bossId: 'boss_ignis', portrait: './assets/portraits/ignis.png',
+    unlockHero: 'ignis',
     mix: [['runner', 'brute', 'exploder'], ['brute', 'spitter', 'exploder']],
     pre: [{ speaker: 'RAKA', portrait: './assets/portraits/raka.png', text: 'Tunduklah pada Gerhana, Ignis—jadilah jenderal pasukan bayanganku!' }],
-    post: [{ speaker: 'SISTEM ECLIPSE', portrait: './assets/portraits/sistem.png', text: 'Jenderal Bayangan [IGNIS] berhasil diekstraksi! Namun... terdeteksi kedatangan paksa Vael!' }],
+    post: [{ speaker: 'SISTEM ECLIPSE', portrait: './assets/portraits/ignis.png', text: 'Jenderal Naga [IGNIS] berhasil diekstraksi! (Karakter Baru Season 3: IGNIS Terbuka!)' }],
   },
   {
     s: 3, c: 10, name: 'Pengorbanan Garan (Finale S3)', bossId: 'boss_vael', portrait: './assets/portraits/garan.png',
@@ -827,13 +1040,14 @@ const CHAPTER_SPECS = [
   },
   {
     s: 5, c: 5, name: 'Wadah Kosong Pertama', bossId: 'boss_vael', portrait: './assets/portraits/vael.png',
+    unlockHero: 'vael',
     mix: [['brute', 'spitter', 'runner'], ['brute', 'exploder', 'spitter']],
     pre: [
       { speaker: 'VAEL', portrait: './assets/portraits/vael.png', text: 'Seribu tahun lalu... akulah pemilik angka nol sepertimu, Raka. Aku gagal menghancurkan Inti Sistem dan diperbudak menjadi pengawas Reset.' },
       { speaker: 'VAEL', portrait: './assets/portraits/vael.png', text: 'Kalahkan aku sepenuhnya! Tunjukkan bahwa generasi ini mampu memutus rantai yang gagal kupatahkan!' },
     ],
     post: [
-      { speaker: 'VAEL', portrait: './assets/portraits/vael.png', text: 'Hahaha... akhirnya... aku kalah. Tapi awas, Raka—Inti Utama Sistem mendeteksi pembangkanganku!' },
+      { speaker: 'VAEL', portrait: './assets/portraits/vael.png', text: 'Akhirnya aku bebas dari kendali Sistem... Gunakan kekuatan Wadah Pertamaku untuk menghancurkan Architect Core! (Karakter Legendaris Season 5: VAEL Terbuka!)' },
     ],
   },
   {
@@ -875,7 +1089,7 @@ const CHAPTER_SPECS = [
     post: [
       { speaker: 'GARAN', portrait: './assets/portraits/garan.png', text: 'Kristal segelnya pecah... Aku bebas! Lihatlah langit pagi itu, Nak—Menara Gerhana berubah menjadi hujan cahaya yang memulihkan kota!' },
       { speaker: 'MINA', portrait: './assets/portraits/mina.png', text: 'Raka, lihat pergelangan tangan semua orang! Seluruh angka Level sudah menghilang!' },
-      { speaker: 'RAKA', portrait: './assets/portraits/raka.png', text: 'Mulai hari ini... tidak ada lagi manusia yang nilainya ditentukan oleh angka. (SELAMAT! KAMU MENAMATKAN SELURUH 5 SEASON PERINGKAT NOL!)' },
+      { speaker: 'RAKA', portrait: './assets/portraits/raka.png', text: 'Mulai hari ini... tidak ada lagi manusia yang nilainya ditentukan oleh angka. (SELAMAT! KAMU MENAMATKAN SELURUH 5 SEASON ZERO LEVELING!)' },
     ],
   },
 ];

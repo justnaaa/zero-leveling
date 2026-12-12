@@ -1,6 +1,6 @@
 # EPISODE 04: Pemburu yang Diburu
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana
 - **Durasi Target:** ± 80 detik (01:20)
 - **Sambungan Langsung:** Kelanjutan langsung tatapan jarak jauh antara Vael di langit dan Raka di tebing mulut dungeon.

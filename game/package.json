@@ -2,7 +2,7 @@
   "name": "peringkat-nol-pixel-rpg",
   "version": "1.0.0",
   "private": true,
-  "description": "Peringkat Nol: Eclipse Breach — Mobile & PC Pixel Action RPG",
+  "description": "Zero Leveling: Eclipse Breach — Mobile & PC Pixel Action RPG",
   "type": "module",
   "scripts": {
     "dev": "node server.mjs",

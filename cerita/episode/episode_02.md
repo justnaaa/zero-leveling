@@ -1,6 +1,6 @@
 # EPISODE 02: Kontrak Darah Pertama
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana
 - **Durasi Target:** ± 75 detik (01:15)
 - **Sambungan Langsung:** Melanjutkan detik tepat setelah Raka mengucap *"Aktifkan."* di akhir Episode 1.

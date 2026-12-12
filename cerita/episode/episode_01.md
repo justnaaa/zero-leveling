@@ -1,6 +1,6 @@
 # EPISODE 01: Manusia Tanpa Angka
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana
 - **Durasi Target:** ± 75 detik (01:15)
 - **Gaya Visual:** Kartun 3D Sinematik (*Arcane × Solo Leveling*), rasio `9:16`

@@ -1289,3 +1289,8 @@ img {
     padding: 4px 2px;
   }
 }
+
+.story-hero-chip.locked { opacity: 0.5; cursor: not-allowed; border-style: dashed; }
+.relic-card.relic-locked { opacity: 0.55; }
+.relic-card.relic-on { border-color: var(--accent-gold); box-shadow: 0 0 12px rgba(250, 204, 21, 0.35); }
+@media (max-width: 600px) { .hud-right-actions .icon-btn { width: 28px; height: 28px; } .auto-upg-toggle { max-width: 54px; } }

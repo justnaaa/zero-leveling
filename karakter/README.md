@@ -1,6 +1,6 @@
 # PANDUAN KARAKTER, SUARA & KONSISTENSI VISUAL (ARC 1)
 
-Folder ini berisi profil lengkap seluruh karakter, entitas sistem, dan monster yang tampil di **Episode 1–10** seri *Peringkat Nol: Gerbang yang Memilih Pecundang*.
+Folder ini berisi profil lengkap seluruh karakter, entitas sistem, dan monster yang tampil di **Episode 1–10** seri *Zero Leveling: Gerbang yang Memilih Pecundang*.
 
 ## Daftar Berkas Karakter
 1. [raka.md](file:///d:/vidio-antigravity/karakter/raka.md) — **Raka** (Protagonis, Peringkat Nol / Wadah Kosong)

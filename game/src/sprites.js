@@ -84,6 +84,63 @@ export class SpriteBank {
       W: '#cbd5e1', // heavy iron spear
     });
 
+    // 4 Additional Unlockable Season 2-5 Playable Heroes!
+    this._makeHumanoid('nyxara', {
+      O: '#061320',
+      H: '#38bdf8',
+      h: '#bae6fd',
+      S: '#e0f2fe',
+      E: '#e879f9',
+      C: '#0369a1',
+      c: '#7dd3fc',
+      A: '#c084fc',
+      P: '#0c4a6e',
+      B: '#0284c7',
+      W: '#7dd3fc',
+    }, true);
+
+    this._makeHumanoid('damian', {
+      O: '#0f172a',
+      H: '#facc15',
+      h: '#fef08a',
+      S: '#e5b899',
+      E: '#38bdf8',
+      C: '#eab308',
+      c: '#1d4ed8',
+      A: '#38bdf8',
+      P: '#334155',
+      B: '#ca8a04',
+      W: '#38bdf8',
+    });
+
+    this._makeHumanoid('ignis', {
+      O: '#05140b',
+      H: '#e2e8f0',
+      h: '#4ade80',
+      S: '#bbf7d0',
+      E: '#22c55e',
+      C: '#14532d',
+      c: '#4ade80',
+      A: '#86efac',
+      P: '#052e16',
+      B: '#166534',
+      W: '#4ade80',
+    });
+
+    this._makeHumanoid('vael', {
+      O: '#1e1b18',
+      H: '#f1f5f9',
+      h: '#ffffff',
+      S: '#ffffff',
+      E: '#facc15',
+      C: '#f8fafc',
+      c: '#eab308',
+      A: '#fde047',
+      P: '#334155',
+      B: '#ca8a04',
+      W: '#fde047',
+    });
+
     // Summons
     this._makeWolf('fenrir', {
       O: '#070510',

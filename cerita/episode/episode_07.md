@@ -1,6 +1,6 @@
 # EPISODE 07: Algojo Rantai Besi
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana
 - **Durasi Target:** ± 80 detik (01:20)
 - **Sambungan Langsung:** Korgath, Bos Lantai 1 setinggi 4 meter baru saja mendarat di hadapan Raka, Mina, dan Garan.

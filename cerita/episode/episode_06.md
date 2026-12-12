@@ -1,6 +1,6 @@
 # EPISODE 06: Tawanan dari Masa Lalu
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana
 - **Durasi Target:** ± 75 detik (01:15)
 - **Sambungan Langsung:** Tepat setelah suara pria tua dari dalam sel besi tengah memperingatkan Raka dan Mina.

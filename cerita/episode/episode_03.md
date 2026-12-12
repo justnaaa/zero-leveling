@@ -1,6 +1,6 @@
 # EPISODE 03: Hutang Nyawa di Gerbang Keluar
 
-- **Seri:** Peringkat Nol: Gerbang yang Memilih Pecundang
+- **Seri:** Zero Leveling: Gerbang yang Memilih Pecundang
 - **Arc:** Arc 1 — Kebangkitan Gerhana
 - **Durasi Target:** ± 80 detik (01:20)
 - **Sambungan Langsung:** Tepat saat kepulan asap di gerbang yang hancur mulai menipis.
