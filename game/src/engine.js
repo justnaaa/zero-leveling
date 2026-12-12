@@ -74,6 +74,7 @@ export class GameEngine {
     this.telegraphs = [];
     this.floatTexts = [];
     this.particles = [];
+    this.pings = [];
     this.gateRows = [];
 
     this.equippedRelics = [];
@@ -160,6 +161,11 @@ export class GameEngine {
       lifeOnKill: 0,
       killCounter: 0,
       pickupRadius: 115,
+      shards: 0,
+      slot: 0,
+      hue: 0,
+      equippedIds: [],
+      ownedIds: [],
       orbitBlades: 0,
       orbitAngle: 0,
       summonDmgMult: 1,
@@ -201,7 +207,8 @@ export class GameEngine {
     this.equippedRelics = Array.isArray(equippedRelics) ? equippedRelics.slice(0, 2) : [];
     this.ownedRelics = Array.isArray(ownedRelics) ? [...ownedRelics] : [];
     this.droppedRelicId = null;
-
+    this.relicDrops = {};
+    this._relicRolled = false;
     this.isCoop = !!coop;
     this.isNetClient = !!(coop && !coop.isHost);
     this.selfPlayerId = coop ? coop.selfId : 'local';
@@ -213,9 +220,12 @@ export class GameEngine {
         this._createHeroEntity(r.id, r.name, r.heroId, shopLevels, startLevel, idx)
       );
       this.player = this.players.find((p) => p.id === this.selfPlayerId) || this.players[0];
+      this._assignCoopIdentity(coop.roster);
     } else {
       const soloHero = this._createHeroEntity('local', HEROES[heroId]?.name || 'RAKA', heroId, shopLevels, startLevel, 0.5);
       soloHero.x = 0;
+      soloHero.equippedIds = this.equippedRelics;
+      soloHero.ownedIds = this.ownedRelics;
       this.players = [soloHero];
       this.player = soloHero;
     }
@@ -239,6 +249,7 @@ export class GameEngine {
     this.telegraphs = [];
     this.floatTexts = [];
     this.particles = [];
+    this.pings = [];
     this.appliedBuffLabels = [];
 
     this.pendingLevelUps = 0;
@@ -265,13 +276,14 @@ export class GameEngine {
     this._setupDungeonFloor(1);
 
     // Apply Equipped Permanent Boss Relics at start of run!
-    if (!this.isNetClient && this.equippedRelics.length > 0) {
-      for (const rid of this.equippedRelics) {
-        const relic = RELICS.find((r) => r.id === rid);
-        if (!relic) continue;
-        // Pusaka hanya berlaku untuk pemilik (pemain lokal/host), bukan semua pemain Co-op
-        relic.applyStart(this.player, this);
-        this.appliedBuffLabels.push(`${relic.icon} ${relic.name}`);
+    if (!this.isNetClient) {
+      for (const p of this.players) {
+        for (const rid of p.equippedIds.slice(0, 2)) {
+          const relic = RELICS.find((r) => r.id === rid);
+          if (!relic) continue;
+          relic.applyStart(p, this);
+          if (p === this.player) this.appliedBuffLabels.push(`${relic.icon} ${relic.name}`);
+        }
       }
     }
 
@@ -284,6 +296,28 @@ export class GameEngine {
 
     this.lastFrameTs = performance.now();
     requestAnimationFrame((ts) => this._loop(ts));
+  }
+
+  _assignCoopIdentity(roster) {
+    const HUES = [0, 150, 230, 310];
+    const seen = {};
+    const validRelic = new Set(RELICS.map((r) => r.id));
+    this.players.forEach((p, idx) => {
+      const r = roster.find((x) => x.id === p.id) || {};
+      p.slot = idx;
+      const n = seen[p.cfg.id] || 0;
+      seen[p.cfg.id] = n + 1;
+      p.hue = HUES[n % HUES.length]; // hero kembar -> skin (warna) berbeda
+      const owned = (Array.isArray(r.owned) ? r.owned : []).filter((id) => validRelic.has(id));
+      p.ownedIds = owned;
+      p.equippedIds = (Array.isArray(r.relics) ? r.relics : []).filter((id) => owned.includes(id)).slice(0, 2);
+    });
+  }
+
+  _addShards(p, n) {
+    if (!p || !n) return;
+    p.shards += n;
+    this.shardsEarned += n;
   }
 
   _buildDungeonGeometry(stageIdx, floorNum) {
@@ -599,8 +633,57 @@ export class GameEngine {
     }
   }
 
+  receiveCoopSignal(peerId, sig) {
+    if (!this.isCoop || this.isNetClient || !sig) return;
+    const sender = this.players.find((p) => p.id === peerId) || this.player;
+    if (!sender) return;
+    if (sig.kind === 'ping') {
+      this.pings.push({
+        x: sender.x,
+        y: sender.y,
+        name: sender.name,
+        text: sig.text || '📍 SINI!',
+        color: sig.color || '#fde047',
+        life: 4.5,
+      });
+      if (this.pings.length > 6) this.pings.shift();
+      this.sound.playGem?.();
+      this.addFloatText(sender.x, sender.y - 44, `${sender.name}: ${sig.text || '📍 SINI!'}`, '#fde047', 14);
+    } else if (sig.kind === 'emote') {
+      this.sound.playGem?.();
+      this.addFloatText(sender.x, sender.y - 50, `${sig.text || '⚡'} (${sender.name})`, '#7dd3fc', 15);
+    } else if (sig.kind === 'rally' && this.lockedRoomId === -1) {
+      this.rallyTeammates(sender);
+    }
+  }
+
+  rallyTeammates(anchor = this.player) {
+    if (!this.isCoop || this.isNetClient || !anchor || this.lockedRoomId >= 0) return;
+    let moved = false;
+    this.players.forEach((p, idx) => {
+      if (p === anchor) return;
+      if (dist(p.x, p.y, anchor.x, anchor.y) > 140) {
+        const a = (idx / Math.max(1, this.players.length)) * Math.PI * 2;
+        p.x = anchor.x + Math.cos(a) * 44;
+        p.y = anchor.y + Math.sin(a) * 44;
+        this._clampEntityToDungeon(p, 5);
+        p.invulnTimer = Math.max(p.invulnTimer, 0.9);
+        this._spawnBurst(p.x, p.y, '#38bdf8', 12);
+        moved = true;
+      }
+    });
+    if (moved) {
+      this.sound.playDash?.();
+      this.addFloatText(anchor.x, anchor.y - 40, '🧲 TIM BERKUMPUL!', '#38bdf8', 15);
+    }
+  }
+
   _coopHpMult() {
     return 1 + Math.max(0, this.players.length - 1) * 0.55;
+  }
+
+  _coopAtkMult() {
+    return 1 + Math.max(0, this.players.length - 1) * 0.14;
   }
 
   _floorDiffMult() {
@@ -790,7 +873,7 @@ export class GameEngine {
           this.victoryTimer += dt;
           if (this.victoryTimer >= 0.65) {
             for (const pk of this.pickups) {
-              if (pk.kind === 'xp') this.shardsEarned += pk.shards || 0;
+              if (pk.kind === 'xp') this._addShards(this._nearestLivingHero(pk.x, pk.y), pk.shards || 0);
             }
             this.pickups = [];
             this._finishStage(true);
@@ -950,7 +1033,7 @@ export class GameEngine {
       scale: Number((cfg.scale * (isElite ? 1.3 : 1)).toFixed(2)),
       maxHp: Math.max(12, Math.round(cfg.hp * hpMult)),
       hp: Math.max(12, Math.round(cfg.hp * hpMult)),
-      atk: Math.round(cfg.atk * Math.sqrt(diff) * (isElite ? 1.25 : 1)),
+      atk: Math.round(cfg.atk * Math.sqrt(diff) * this._coopAtkMult() * (isElite ? 1.25 : 1)),
       speed: cfg.speed * (1 + Math.min(0.4, (diff - 1) * 0.1)) * (isElite ? 1.12 : 1),
       xp: Math.round(cfg.xp * (1 + (diff - 1) * 0.35) * (isElite ? 2.8 : 1)),
       shards: cfg.shards * (isElite ? 4 : 1),
@@ -994,7 +1077,7 @@ export class GameEngine {
       scale: cfg.scale,
       maxHp: Math.round(cfg.hp * hpMult),
       hp: Math.round(cfg.hp * hpMult),
-      atk: Math.round(cfg.atk * Math.sqrt(diff)),
+      atk: Math.round(cfg.atk * Math.sqrt(diff) * this._coopAtkMult()),
       speed: cfg.speed,
       xp: Math.round(cfg.xp * (1 + (diff - 1) * 0.3)),
       shards: cfg.shards,
@@ -1017,38 +1100,40 @@ export class GameEngine {
   }
 
   _rollBossRelicDrop(bossX, bossY) {
-    if (this.droppedRelicId) return;
-    let chosen = null;
-    if (this.mode === 'story') {
-      // 100% Guaranteed drop on milestone Boss chapters!
-      const milestone = RELICS.find((r) => r.dropChapter === this.stageIndex);
-      if (milestone) {
-        chosen = milestone;
+    if (this._relicRolled) return;
+    this._relicRolled = true;
+    // Drop dihitung terpisah untuk tiap pemain: tidak dapat ya tidak dapat.
+    for (const p of this.players) {
+      const owned = p.ownedIds || [];
+      let chosen = null;
+      if (this.mode === 'story') {
+        const milestone = RELICS.find((r) => r.dropChapter === this.stageIndex && !owned.includes(r.id));
+        if (milestone && (!this.isCoop || Math.random() < 0.7)) {
+          chosen = milestone;
+        } else if (!milestone) {
+          const eligible = RELICS.filter((r) => r.dropChapter <= this.stageIndex && !owned.includes(r.id));
+          if (eligible.length > 0 && Math.random() < 0.22) {
+            chosen = eligible[Math.floor(Math.random() * eligible.length)];
+          }
+        }
       } else {
-        // 22% chance on non-milestone Story Bosses to drop an unowned Relic from <= current chapter
-        const eligible = RELICS.filter((r) => r.dropChapter <= this.stageIndex && !this.ownedRelics.includes(r.id));
-        if (eligible.length > 0 && Math.random() < 0.22) {
-          chosen = eligible[Math.floor(Math.random() * eligible.length)];
+        const unowned = RELICS.filter((r) => !owned.includes(r.id));
+        if (unowned.length > 0 && Math.random() < 0.28) {
+          chosen = unowned[Math.floor(Math.random() * unowned.length)];
         }
       }
-    } else {
-      // Free Play Floor Boss: 28% chance to drop a random unowned Relic!
-      const unowned = RELICS.filter((r) => !this.ownedRelics.includes(r.id));
-      if (unowned.length > 0 && Math.random() < 0.28) {
-        chosen = unowned[Math.floor(Math.random() * unowned.length)];
+      if (!chosen) continue;
+      this.relicDrops[p.id] = chosen.id;
+      p.ownedIds = [...owned, chosen.id];
+      if (p === this.player) {
+        this.droppedRelicId = chosen.id;
+        if (!this.ownedRelics.includes(chosen.id)) this.ownedRelics.push(chosen.id);
+        this.sound.hapticHeavy();
       }
+      this._spawnBurst(bossX, bossY, '#fde047', 20);
+      this.addFloatText(p.x, p.y - 56, `🏺 ${this.isCoop ? p.name + ': ' : ''}${chosen.icon} ${chosen.name}!`, '#fde047', 15);
     }
-
-    if (chosen) {
-      this.droppedRelicId = chosen.id;
-      if (!this.ownedRelics.includes(chosen.id)) {
-        this.ownedRelics.push(chosen.id);
-      }
-      this.sound.hapticHeavy();
-      this.sound.playLevelUp();
-      this._spawnBurst(bossX, bossY, '#fde047', 32);
-      this.addFloatText(bossX, bossY - 56, `🏺 PUSAKA DROP: ${chosen.icon} ${chosen.name}!`, '#fde047', 17);
-    }
+    this.sound.playLevelUp();
   }
 
   spawnPermanentWolf(owner = this.player, isAlpha = false) {
@@ -1155,48 +1240,45 @@ export class GameEngine {
     this.cb.onLevelUpPrompt(this.player.level, this.activeUpgradeChoices, this.player.upgradeStacks);
   }
 
-  gainXp(rawXp) {
-    if (!this.player || rawXp <= 0) return;
-    const ref = this.player;
-    const amount = Math.max(1, Math.round(rawXp * ref.xpMult));
-    ref.xp += amount;
+  gainXp(rawXp, who = this.player) {
+    if (!who || rawXp <= 0) return;
+    // XP per pemain (tidak dibagi rata). Pemain yang tertinggal dapat bonus kejar (maks 2x),
+    // pemain yang unggul >=3 level dari rekan terendah dapat XP dikurangi agar level tetap seimbang.
+    const lvls = this.players.map((p) => p.level);
+    const maxLv = Math.max(...lvls);
+    const minLv = Math.min(...lvls);
+    let catchUp = 1 + Math.min(1.4, Math.max(0, maxLv - who.level) * 0.35);
+    if (this.players.length > 1 && who.level - minLv >= 3) catchUp = 0.55;
+    const amount = Math.max(1, Math.round(rawXp * who.xpMult * catchUp));
+    who.xp += amount;
 
     let leveledCount = 0;
-    while (ref.xp >= ref.xpToNext && ref.level < 999) {
-      ref.xp -= ref.xpToNext;
-      ref.level += 1;
-      ref.xpToNext = calcXpRequired(ref.level);
+    while (who.xp >= who.xpToNext && who.level < 999) {
+      who.xp -= who.xpToNext;
+      who.level += 1;
+      who.xpToNext = calcXpRequired(who.level);
       leveledCount += 1;
     }
 
-    for (const p of this.players) {
-      if (p !== ref) {
-        p.level = ref.level;
-        p.xp = ref.xp;
-        p.xpToNext = ref.xpToNext;
-      }
-      if (leveledCount > 0) {
-        p.maxHp += 12 * leveledCount;
-        p.hp = Math.min(p.maxHp, p.hp + Math.round(p.maxHp * 0.22));
-        p.baseAtkBonus += 3 * leveledCount;
-        p.invulnTimer = Math.max(p.invulnTimer, 0.55);
-      }
-    }
-
     if (leveledCount > 0) {
-      this.pendingLevelUps += leveledCount;
-      this.sound.playLevelUp();
-      this.addFloatText(ref.x, ref.y - 36, `LEVEL UP! LV. ${ref.level}`, '#fde047', 18);
-      this._spawnBurst(ref.x, ref.y, '#c084fc', 18);
+      who.maxHp += 12 * leveledCount;
+      who.hp = Math.min(who.maxHp, who.hp + Math.round(who.maxHp * 0.22));
+      who.baseAtkBonus += 3 * leveledCount;
+      who.invulnTimer = Math.max(who.invulnTimer, 0.55);
+      this.sound.playLevelUp?.();
+      this.addFloatText(who.x, who.y - 36, `${this.isCoop ? who.name + ' ' : ''}LEVEL UP! LV. ${who.level}`, '#fde047', 17);
+      this._spawnBurst(who.x, who.y, '#c084fc', 18);
       for (const e of this.enemies) {
-        if (e.hp > 0 && dist(ref.x, ref.y, e.x, e.y) < 125) {
-          const a = Math.atan2(e.y - ref.y, e.x - ref.x);
+        if (e.hp > 0 && dist(who.x, who.y, e.x, e.y) < 125) {
+          const a = Math.atan2(e.y - who.y, e.x - who.x);
           e.vx += Math.cos(a) * 180;
           e.vy += Math.sin(a) * 180;
         }
       }
-      if (!this.activeUpgradeChoices) {
-        this._promptLevelUp();
+      // Pilihan upgrade hanya untuk pemain lokal; teman lain memilih di perangkat masing-masing
+      if (who === this.player) {
+        this.pendingLevelUps += leveledCount;
+        if (!this.activeUpgradeChoices) this._promptLevelUp();
       }
     }
     this._syncHud();
@@ -1338,6 +1420,9 @@ export class GameEngine {
         lp.dashCdTimer = sp.dashCd || 0;
         lp.skillCdTimer = sp.skillCd || 0;
         lp.ultiCdTimer = sp.ultiCd || 0;
+        lp.shards = sp.sh || 0;
+        lp.hue = sp.hue || 0;
+        lp.slot = sp.slot || 0;
 
         if (lp.id === this.selfPlayerId && sp.level > prevLv) {
           this.pendingLevelUps += (sp.level - prevLv);
@@ -1391,6 +1476,7 @@ export class GameEngine {
     this.slashes = (snap.sl || []).map((s) => ({
       x: s.x, y: s.y, angle: s.a, arcHalf: s.ah, radius: s.r, color: s.c, life: 0.1, maxLife: 0.15,
     }));
+    this.pings = snap.pg || [];
     if (Array.isArray(snap.gates) && this.gateRows.length === snap.gates.length) {
       snap.gates.forEach((g, idx) => {
         this.gateRows[idx].triggered = g.t;
@@ -1438,6 +1524,9 @@ export class GameEngine {
         dashCd: Number(p.dashCdTimer.toFixed(1)),
         skillCd: Number(p.skillCdTimer.toFixed(1)),
         ultiCd: Number(p.ultiCdTimer.toFixed(1)),
+        sh: p.shards,
+        hue: p.hue,
+        slot: p.slot,
       })),
       enemies: this.enemies.map((e) => ({
         b: e.isBoss,
@@ -1476,6 +1565,7 @@ export class GameEngine {
         x: Math.round(s.x), y: Math.round(s.y), a: Number(s.angle.toFixed(2)), ah: Number(s.arcHalf.toFixed(2)), r: s.radius, c: s.color,
       })),
       souls: this.shadowSouls.map((s) => ({ x: Math.round(s.x), y: Math.round(s.y), life: Number(s.life.toFixed(1)) })),
+      pg: this.pings.map((g) => ({ x: Math.round(g.x), y: Math.round(g.y), name: g.name, text: g.text, color: g.color, life: Number(g.life.toFixed(1)) })),
       gates: this.gateRows.map((r) => ({ t: r.triggered, lv: r.left.val, rv: r.right.val })),
     };
   }
@@ -1518,6 +1608,23 @@ export class GameEngine {
           }
         } else {
           downedP.reviveProgress = Math.max(0, downedP.reviveProgress - dt * 0.2);
+        }
+      }
+
+      // Auto-pull straggling teammate if > 780px behind lead player outside locked combat rooms
+      if (this.lockedRoomId === -1) {
+        const lead = this.players.find((x) => !x.downed) || this.players[0];
+        if (lead) {
+          this.players.forEach((p, idx) => {
+            if (p !== lead && dist(p.x, p.y, lead.x, lead.y) > 780) {
+              const a = (idx / Math.max(1, this.players.length)) * Math.PI * 2;
+              p.x = lead.x + Math.cos(a) * 44;
+              p.y = lead.y + Math.sin(a) * 44;
+              this._clampEntityToDungeon(p, 5);
+              p.invulnTimer = Math.max(p.invulnTimer, 0.9);
+              this.addFloatText(p.x, p.y - 30, `⚡ ${p.name} MERAPAT!`, '#38bdf8', 13);
+            }
+          });
         }
       }
     }
@@ -1594,7 +1701,7 @@ export class GameEngine {
           this.shrine.used = true;
           const cost = Math.floor(heroInside.hp * 0.15);
           heroInside.hp = Math.max(15, heroInside.hp - cost);
-          this.shardsEarned += 12;
+          this._addShards(heroInside, 12);
           const bonusUpg = UPGRADES[Math.floor(Math.random() * UPGRADES.length)];
           const lbl = this._applyUpgradeToHero(heroInside, bonusUpg);
           if (heroInside === this.player) this.appliedBuffLabels.push(lbl);
@@ -3058,15 +3165,15 @@ export class GameEngine {
       if (d < collector.radius + 18) {
         if (pk.kind === 'xp') {
           this.sound.playGem();
-          this.shardsEarned += pk.shards || 0;
-          this.gainXp(pk.val);
+          this._addShards(collector, pk.shards || 0);
+          this.gainXp(pk.val, collector);
         } else if (pk.kind === 'heal') {
           this.sound.playGate(true);
           collector.hp = Math.min(collector.maxHp, collector.hp + pk.val);
           this.addFloatText(collector.x, collector.y - 24, `+${pk.val} HP`, '#4ade80', 14);
         } else if (pk.kind === 'chest') {
           this.sound.playLevelUp();
-          this.shardsEarned += pk.shards || 6;
+          this._addShards(collector, pk.shards || 6);
           collector.hp = Math.min(collector.maxHp, collector.hp + 30);
           collector.atkMult += 0.1;
           this._spawnBurst(collector.x, collector.y, '#fde047', 16);
@@ -3120,6 +3227,10 @@ export class GameEngine {
       pt.life -= dt;
       if (pt.life <= 0) this.particles.splice(i, 1);
     }
+    for (let i = this.pings.length - 1; i >= 0; i--) {
+      this.pings[i].life -= dt;
+      if (this.pings[i].life <= 0) this.pings.splice(i, 1);
+    }
   }
 
   _finishStage(victory) {
@@ -3128,7 +3239,14 @@ export class GameEngine {
     this.cb.onHideUpgradeBar?.();
     this.input.reset();
     this.cb.onBossUpdate(null);
-    const bonusShards = victory ? this.stage.rewardShards : Math.floor(this.shardsEarned * 0.25);
+    const shardsBy = {};
+    const levelBy = {};
+    for (const p of this.players) {
+      const bonus = victory ? this.stage.rewardShards : Math.floor(p.shards * 0.25);
+      shardsBy[p.id] = p.shards + bonus;
+      levelBy[p.id] = p.level;
+    }
+    const bonusShards = victory ? this.stage.rewardShards : Math.floor(this.player.shards * 0.25);
     const res = {
       victory,
       mode: this.mode,
@@ -3137,7 +3255,10 @@ export class GameEngine {
       level: this.player.level,
       kills: this.kills,
       wave: this.mode === 'free' ? this.dungeonFloor : this.waveIndex,
-      shards: this.shardsEarned + bonusShards,
+      shards: this.player.shards + bonusShards,
+      shardsBy,
+      levelBy,
+      relicBy: this.relicDrops,
       droppedRelicId: victory ? this.droppedRelicId : (this.mode === 'free' ? this.droppedRelicId : null),
     };
     if (this.isCoop && !this.isNetClient) {
@@ -3186,10 +3307,23 @@ export class GameEngine {
 
     this.cb.onHudUpdate({
       player: this.player,
-      shards: this.shardsEarned,
+      shards: this.player.shards,
       phaseTitle,
       objective,
       buffs: this.appliedBuffLabels.slice(-4),
+      isCoop: this.isCoop,
+      party: this.isCoop ? this.players.map((p) => ({
+        id: p.id,
+        name: p.name,
+        heroName: p.cfg.name,
+        icon: p.cfg.attackIcon,
+        hp: Math.ceil(p.hp),
+        maxHp: p.maxHp,
+        lv: p.level,
+        downed: p.downed,
+        isSelf: p === this.player,
+        hue: p.hue || 0,
+      })) : [],
     });
   }
 
@@ -3469,7 +3603,7 @@ export class GameEngine {
           ctx.stroke();
         }
         ctx.globalAlpha = 0.45;
-        this.sprites.draw(ctx, p.cfg.sprite, p.x, p.y, 3.0, p.flipX, 0, false);
+        this.sprites.draw(ctx, p.cfg.sprite, p.x, p.y, 3.0, p.flipX, 0, false, p.hue || 0);
         ctx.globalAlpha = 1;
         ctx.font = '900 11px "Courier New", monospace';
         ctx.textAlign = 'center';
@@ -3490,7 +3624,7 @@ export class GameEngine {
           ctx.lineWidth = 2;
           ctx.stroke();
         }
-        this.sprites.draw(ctx, p.cfg.sprite, p.x, p.y, 3.1, p.flipX, p.animTime, p.hurtFlash > 0);
+        this.sprites.draw(ctx, p.cfg.sprite, p.x, p.y, 3.1, p.flipX, p.animTime, p.hurtFlash > 0, p.hue || 0);
       }
 
       // Prominent Overhead HP Bar & Nameplate in Co-op so teammates clearly see each other's HP!
@@ -3567,7 +3701,30 @@ export class GameEngine {
     }
     ctx.globalAlpha = 1;
 
+    // Co-op Ping Beacons in World
+    for (const pg of this.pings) {
+      const pulse = 18 + Math.sin(this.time * 9) * 6;
+      ctx.save();
+      ctx.strokeStyle = pg.color || '#fde047';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(pg.x, pg.y, pulse, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.font = '900 11px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#000';
+      ctx.fillText(`${pg.text} (${pg.name})`, pg.x + 1, pg.y - pulse - 5);
+      ctx.fillStyle = pg.color || '#fde047';
+      ctx.fillText(`${pg.text} (${pg.name})`, pg.x, pg.y - pulse - 6);
+      ctx.restore();
+    }
+
     ctx.restore();
+
+    // Off-screen Downed / Distant Teammate Directional Indicator
+    if (this.isCoop && this.players.length > 1) {
+      this._drawTeammatePointers(ctx);
+    }
 
     // Chrono Time-Stop Screen Tint (Vael Ultimate!)
     if (this.timeStopTimer > 0) {
@@ -3868,6 +4025,46 @@ export class GameEngine {
     ctx.fillStyle = '#c084fc';
     ctx.fillText('PETA', mx + 4, my + 9);
     ctx.restore();
+  }
+
+  _drawTeammatePointers(ctx) {
+    const cx = this.width / 2;
+    const cy = this.height / 2;
+    for (const p of this.players) {
+      if (p === this.player) continue;
+      const sx = cx + (p.x - this.camera.x) * this.camera.zoom;
+      const sy = cy + (p.y - this.camera.y) * this.camera.zoom;
+      const inView = sx >= 24 && sx <= this.width - 24 && sy >= 90 && sy <= this.height - 90;
+      if (inView && !p.downed) continue;
+
+      const ang = Math.atan2(sy - cy, sx - cx);
+      const px = clamp(cx + Math.cos(ang) * (this.width * 0.42), 34, this.width - 34);
+      const py = clamp(cy + Math.sin(ang) * (this.height * 0.34), 120, this.height - 170);
+      const dMeters = Math.round(dist(this.player.x, this.player.y, p.x, p.y) / 16);
+
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(ang);
+      ctx.fillStyle = p.downed ? '#ef4444' : '#38bdf8';
+      ctx.beginPath();
+      ctx.moveTo(10, 0);
+      ctx.lineTo(-7, -7);
+      ctx.lineTo(-7, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.rotate(-ang);
+      ctx.font = '900 10px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#000';
+      const lbl = p.downed ? `💀 ${p.name} (${dMeters}m)` : `${p.name} ${dMeters}m`;
+      ctx.fillText(lbl, 1, -11);
+      ctx.fillStyle = p.downed ? '#fde047' : '#bae6fd';
+      ctx.fillText(lbl, 0, -12);
+      ctx.restore();
+    }
   }
 }
 

@@ -81,6 +81,15 @@
           <div id="coopUpgradeBtns" class="coop-upg-btns"></div>
         </div>
 
+        <!-- TEAMMATE HUD BAR (CO-OP) & QUICK PINGS -->
+        <div id="coopPartyHud" class="coop-party-hud hidden"></div>
+        <div id="coopQuickBar" class="coop-quick-bar hidden">
+          <button id="btnCoopPing" class="coop-qbtn">📍 Sini!</button>
+          <button id="btnCoopHelp" class="coop-qbtn">🆘 Tolong!</button>
+          <button id="btnCoopEmote" class="coop-qbtn">⚡ Gas!</button>
+          <button id="btnCoopRally" class="coop-qbtn hidden">🧲 Tarik Tim</button>
+        </div>
+
         <!-- ACTIVE BUFFS STRIP -->
         <div id="hudBuffStrip" class="buff-strip"></div>
       </div>
@@ -229,8 +238,12 @@
               </div>
               <button id="btnStartCoopMatch" class="primary-btn">MULAI MABAR ▶</button>
             </div>
-            <div id="coopClientWaitMsg" class="mode-desc hidden" style="text-align:center;color:#fde047;">
-              Menunggu Host memulai pertandingan... Kamu bebas mengganti karakter di atas!
+            <div id="coopClientWaitMsg" class="coop-client-wait hidden">
+              <div id="coopClientModeBadge" style="font-size:11px;color:#38bdf8;margin-bottom:6px;"></div>
+              <div style="font-size:11px;color:#fde047;margin-bottom:8px;">
+                Menunggu Host memulai... Kamu bebas ganti hero &amp; klik Siap!
+              </div>
+              <button id="btnCoopReady" class="secondary-btn" style="padding:8px 18px;">⏳ KLIK SIAP MABAR</button>
             </div>
           </div>
         </div>

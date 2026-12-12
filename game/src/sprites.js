@@ -434,7 +434,7 @@ export class SpriteBank {
     this.cache.set('boss_korgath', frames);
   }
 
-  draw(ctx, key, x, y, scale = 3, flipX = false, animTime = 0, hurtFlash = false) {
+  draw(ctx, key, x, y, scale = 3, flipX = false, animTime = 0, hurtFlash = false, hueDeg = 0) {
     const frames = this.cache.get(key);
     if (!frames) return;
     const frame = frames[Math.floor(animTime * 7) % frames.length];
@@ -448,8 +448,11 @@ export class SpriteBank {
     ctx.fillRect(-w * 0.34, h * 0.36, w * 0.68, Math.max(4, scale * 1.6));
 
     if (flipX) ctx.scale(-1, 1);
-    if (hurtFlash) {
-      ctx.filter = 'brightness(2.6) contrast(1.4)';
+    const filters = [];
+    if (hueDeg) filters.push(`hue-rotate(${hueDeg}deg) saturate(1.18)`);
+    if (hurtFlash) filters.push('brightness(2.6) contrast(1.4)');
+    if (filters.length) {
+      ctx.filter = filters.join(' ');
     }
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(frame, -w / 2, -h / 2, w, h);

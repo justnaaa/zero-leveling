@@ -1294,3 +1294,13 @@ img {
 .relic-card.relic-locked { opacity: 0.55; }
 .relic-card.relic-on { border-color: var(--accent-gold); box-shadow: 0 0 12px rgba(250, 204, 21, 0.35); }
 @media (max-width: 600px) { .hud-right-actions .icon-btn { width: 28px; height: 28px; } .auto-upg-toggle { max-width: 54px; } }
+
+.coop-party-hud { display:flex; flex-wrap:wrap; gap:5px; max-width:95vw; }
+.party-chip { background:rgba(12,9,28,0.86); border:1.5px solid #38bdf8; padding:3px 6px; min-width:112px; display:flex; flex-direction:column; gap:2px; }
+.party-chip.downed { border-color:#ef4444; box-shadow:0 0 8px rgba(239,68,68,0.5); }
+.party-row { display:flex; justify-content:space-between; font-size:9px; font-weight:900; color:#e2e8f0; gap:6px; }
+.coop-quick-bar { pointer-events:auto; display:flex; gap:5px; flex-wrap:wrap; }
+.coop-qbtn { background:rgba(16,12,34,0.88); border:1.5px solid #6d4aff; color:#fde047; font-family:inherit; font-size:10px; font-weight:900; padding:3px 7px; cursor:pointer; }
+.coop-qbtn:active { transform:scale(0.93); border-color:#fde047; }
+.coop-client-wait { text-align:center; background:rgba(10,8,22,0.75); padding:10px; border:1px solid #334155; }
+.ready-on { border-color:#4ade80 !important; background:#14532d !important; color:#dcfce7 !important; }

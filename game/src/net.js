@@ -336,10 +336,13 @@ export class CoopSession {
     this.selfId = randomPlayerId();
     this.selfName = 'Pemburu';
     this.selfHero = 'raka';
+    this.selfLoadout = { relics: [], owned: [] };
+    this.selfReady = false;
+    this.selectedMode = 'story:0';
     this.isHost = false;
     this.active = false;
     this.roomCode = '';
-    this.roster = []; // [{ id, name, heroId, isHost, lastSeen }]
+    this.roster = []; // [{ id, name, heroId, isHost, ready, relics, owned, lastSeen }]
     this.heartbeatTimer = null;
 
     const Adapter = NET_CONFIG.provider === 'supabase' ? SupabaseRealtimeTransport : PeerP2PTransport;
@@ -354,6 +357,7 @@ export class CoopSession {
     this.selfName = (name || 'Host').trim().slice(0, 14) || 'Host';
     this.selfHero = heroId || 'raka';
     this.isHost = true;
+    this.selfReady = true;
     this.active = true;
     this.roomCode = generateRoomCode(5);
     this.roster = [{
@@ -361,9 +365,12 @@ export class CoopSession {
       name: this.selfName,
       heroId: this.selfHero,
       isHost: true,
+      ready: true,
+      relics: this.selfLoadout.relics,
+      owned: this.selfLoadout.owned,
       lastSeen: Date.now(),
     }];
-    this.cb.onRosterChange?.(this.roster, this.roomCode, true);
+    this.cb.onRosterChange?.(this.roster, this.roomCode, true, this.selectedMode);
     await this.transport.hostRoom(this.roomCode, this.selfId);
     this._startHeartbeat();
     return this.roomCode;
@@ -379,6 +386,7 @@ export class CoopSession {
     this.selfName = (name || 'Rekan').trim().slice(0, 14) || 'Rekan';
     this.selfHero = heroId || 'mina';
     this.isHost = false;
+    this.selfReady = false;
     this.active = true;
     this.roomCode = cleanCode;
     this.roster = [{
@@ -386,17 +394,50 @@ export class CoopSession {
       name: this.selfName,
       heroId: this.selfHero,
       isHost: false,
+      ready: false,
       lastSeen: Date.now(),
     }];
-    this.cb.onRosterChange?.(this.roster, this.roomCode, false);
+    this.cb.onRosterChange?.(this.roster, this.roomCode, false, this.selectedMode);
 
     await this.transport.joinRoom(cleanCode, this.selfId, () => {
       this.transport.sendToHost('join_req', {
         name: this.selfName,
         heroId: this.selfHero,
+        ...this.selfLoadout,
       });
     });
     this._startHeartbeat();
+  }
+
+  setLoadout(relics = [], owned = []) {
+    this.selfLoadout = { relics: relics.slice(0, 2), owned: owned.slice(0, 12) };
+    if (this.active && this.isHost) {
+      const me = this.roster.find((r) => r.id === this.selfId);
+      if (me) { me.relics = this.selfLoadout.relics; me.owned = this.selfLoadout.owned; }
+    }
+  }
+
+  toggleSelfReady() {
+    if (!this.active || this.isHost) return true;
+    this.selfReady = !this.selfReady;
+    this.transport.sendToHost('ready_change', { ready: this.selfReady });
+    return this.selfReady;
+  }
+
+  setHostMode(modeStr) {
+    this.selectedMode = modeStr || 'story:0';
+    if (this.active && this.isHost) {
+      this._broadcastRoster();
+    }
+  }
+
+  sendCoopSignal(sig) {
+    if (!this.active) return;
+    if (this.isHost) {
+      this.cb.onCoopSignal?.(this.selfId, sig);
+    } else {
+      this.transport.sendToHost('coop_signal', sig);
+    }
   }
 
   updateSelfHero(heroId) {
@@ -415,7 +456,7 @@ export class CoopSession {
     if (!this.active || !this.isHost) return;
     const payload = {
       ...runConfig,
-      roster: this.roster.map((r) => ({ id: r.id, name: r.name, heroId: r.heroId, isHost: r.isHost })),
+      roster: this.roster.map((r) => ({ id: r.id, name: r.name, heroId: r.heroId, isHost: r.isHost, relics: r.relics || [], owned: r.owned || [] })),
     };
     this.transport.broadcastFromHost('match_start', payload);
     this.cb.onMatchStart?.(payload);
@@ -472,17 +513,17 @@ export class CoopSession {
         if (this.roster.length !== before) {
           this._broadcastRoster();
         } else {
-          this.transport.broadcastFromHost('roster_sync', { roster: this.roster });
+          this.transport.broadcastFromHost('roster_sync', { roster: this.roster, mode: this.selectedMode });
         }
       } else {
-        this.transport.sendToHost('ping', { name: this.selfName, heroId: this.selfHero });
+        this.transport.sendToHost('ping', { name: this.selfName, heroId: this.selfHero, ready: this.selfReady, ...this.selfLoadout });
       }
     }, 1400);
   }
 
   _broadcastRoster() {
-    this.transport.broadcastFromHost('roster_sync', { roster: this.roster });
-    this.cb.onRosterChange?.(this.roster, this.roomCode, true);
+    this.transport.broadcastFromHost('roster_sync', { roster: this.roster, mode: this.selectedMode });
+    this.cb.onRosterChange?.(this.roster, this.roomCode, true, this.selectedMode);
   }
 
   _handlePacket(pkt) {
@@ -502,12 +543,17 @@ export class CoopSession {
             name: (payload?.name || 'Rekan').slice(0, 14),
             heroId: payload?.heroId || 'mina',
             isHost: false,
+            ready: !!payload?.ready,
+            relics: Array.isArray(payload?.relics) ? payload.relics.slice(0, 2) : [],
+            owned: Array.isArray(payload?.owned) ? payload.owned.slice(0, 12) : [],
             lastSeen: Date.now(),
           };
           this.roster.push(existing);
           this._broadcastRoster();
         } else {
           existing.lastSeen = Date.now();
+          if (Array.isArray(payload?.relics)) existing.relics = payload.relics.slice(0, 2);
+          if (Array.isArray(payload?.owned)) existing.owned = payload.owned.slice(0, 12);
           if (type === 'join_req') {
             existing.name = (payload?.name || existing.name).slice(0, 14);
             existing.heroId = payload?.heroId || existing.heroId;
@@ -521,6 +567,15 @@ export class CoopSession {
           p.lastSeen = Date.now();
           this._broadcastRoster();
         }
+      } else if (type === 'ready_change') {
+        const p = this.roster.find((r) => r.id === from);
+        if (p) {
+          p.ready = !!payload?.ready;
+          p.lastSeen = Date.now();
+          this._broadcastRoster();
+        }
+      } else if (type === 'coop_signal') {
+        this.cb.onCoopSignal?.(from, payload);
       } else if (type === 'peer_leave') {
         this.roster = this.roster.filter((r) => r.id !== from);
         this._broadcastRoster();
@@ -535,7 +590,8 @@ export class CoopSession {
       // Client handlers
       if (type === 'roster_sync' && Array.isArray(payload?.roster)) {
         this.roster = payload.roster;
-        this.cb.onRosterChange?.(this.roster, this.roomCode, false);
+        if (payload.mode) this.selectedMode = payload.mode;
+        this.cb.onRosterChange?.(this.roster, this.roomCode, false, this.selectedMode);
       } else if (type === 'room_full') {
         this.cb.onStatusChange?.('Room sudah penuh (maksimal 4 pemain).', false);
         this.leaveRoom();

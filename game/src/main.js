@@ -82,7 +82,7 @@ class AppController {
     this.input = new InputController(this.canvas, this.sound);
 
     this.coop = new CoopSession({
-      onRosterChange: (roster, code, isHost) => this._renderCoopLobby(roster, code, isHost),
+      onRosterChange: (roster, code, isHost, modeStr) => this._renderCoopLobby(roster, code, isHost, modeStr),
       onStatusChange: (txt) => {
         if (this.el.coopStatusText) this.el.coopStatusText.textContent = txt;
       },
@@ -90,6 +90,7 @@ class AppController {
       onWorldSnapshot: (snap) => this.engine.applyWorldSnapshot(snap),
       onClientInput: (peerId, pkt) => this.engine.receiveRemoteInput(peerId, pkt),
       onClientUpgrade: (peerId, upgId) => this.engine.receiveRemoteUpgrade(peerId, upgId),
+      onCoopSignal: (peerId, sig) => this.engine.receiveCoopSignal(peerId, sig),
       onMatchEnd: (res) => {
         this.engine.stop();
         this.handleStageEnd(res);
@@ -121,6 +122,7 @@ class AppController {
     this.dialogueQueue = [];
     this.dialogueDoneCb = null;
 
+    this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
     this._cacheDom();
     this._bindUiEvents();
     this.renderMenu();
@@ -165,6 +167,14 @@ class AppController {
       coopModeSelect: document.getElementById('coopModeSelect'),
       btnStartCoopMatch: document.getElementById('btnStartCoopMatch'),
       coopClientWaitMsg: document.getElementById('coopClientWaitMsg'),
+      coopClientModeBadge: document.getElementById('coopClientModeBadge'),
+      btnCoopReady: document.getElementById('btnCoopReady'),
+      coopPartyHud: document.getElementById('coopPartyHud'),
+      coopQuickBar: document.getElementById('coopQuickBar'),
+      btnCoopPing: document.getElementById('btnCoopPing'),
+      btnCoopHelp: document.getElementById('btnCoopHelp'),
+      btnCoopEmote: document.getElementById('btnCoopEmote'),
+      btnCoopRally: document.getElementById('btnCoopRally'),
 
       shopShardCount: document.getElementById('shopShardCount'),
       shopGrid: document.getElementById('shopGrid'),
@@ -274,11 +284,29 @@ class AppController {
       this.coop.updateSelfHero(this.el.coopHeroSelect.value);
     });
 
+    this.el.coopModeSelect.addEventListener('change', () => {
+      if (this.coop.active && this.coop.isHost) {
+        this.coop.setHostMode(this.el.coopModeSelect.value);
+      }
+    });
+
+    this.el.btnCoopReady.addEventListener('click', () => {
+      const ready = this.coop.toggleSelfReady();
+      this.el.btnCoopReady.textContent = ready ? '✅ SIAP! (KLIK BATAL)' : '⏳ KLIK SIAP MABAR';
+      this.el.btnCoopReady.classList.toggle('ready-on', ready);
+    });
+
+    this.el.btnCoopPing.addEventListener('click', () => this.coop.sendCoopSignal({ kind: 'ping', text: '📍 SINI!', color: '#fde047' }));
+    this.el.btnCoopHelp.addEventListener('click', () => this.coop.sendCoopSignal({ kind: 'ping', text: '🆘 TOLONG!', color: '#ef4444' }));
+    this.el.btnCoopEmote.addEventListener('click', () => this.coop.sendCoopSignal({ kind: 'emote', text: '⚡ GAS!' }));
+    this.el.btnCoopRally.addEventListener('click', () => this.coop.sendCoopSignal({ kind: 'rally' }));
+
     this.el.btnCreateRoom.addEventListener('click', async () => {
       const name = this.el.coopNameInput.value.trim() || 'Host';
       const heroId = this.el.coopHeroSelect.value || 'raka';
       this.save.playerName = name;
       writeSave(this.save);
+      this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
       await this.coop.createRoom(name, heroId);
       this._updateCoopViewState();
     });
@@ -289,6 +317,7 @@ class AppController {
       const heroId = this.el.coopHeroSelect.value || 'mina';
       this.save.playerName = name;
       writeSave(this.save);
+      this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
       await this.coop.joinRoom(code, name, heroId);
       this._updateCoopViewState();
     });
@@ -313,6 +342,14 @@ class AppController {
 
     this.el.btnStartCoopMatch.addEventListener('click', () => {
       if (!this.coop.active || !this.coop.isHost) return;
+      const notReady = this.coop.roster.filter((r) => !r.isHost && !r.ready);
+      if (notReady.length > 0 && !this._confirmForceStart) {
+        this._confirmForceStart = true;
+        this.el.coopStatusText.textContent = `⏳ ${notReady.map((r) => r.name).join(', ')} belum Siap! Klik Mulai lagi untuk mulai langsung.`;
+        setTimeout(() => { this._confirmForceStart = false; }, 3500);
+        return;
+      }
+      this._confirmForceStart = false;
       const val = this.el.coopModeSelect.value || 'story:0';
       const [mode, idxStr] = val.split(':');
       this.coop.hostStartMatch({
@@ -463,27 +500,70 @@ class AppController {
       opt.textContent = `Endless Zombie • Biome ${s.label} (${s.title})`;
       this.el.coopModeSelect.appendChild(opt);
     });
+    if (this.coop.active && this.coop.isHost) {
+      this.coop.selectedMode = this.el.coopModeSelect.value || 'story:0';
+    }
   }
 
-  _renderCoopLobby(roster, code, isHost) {
+  _describeCoopMode(modeStr = 'story:0') {
+    const [m, idxStr] = String(modeStr).split(':');
+    const idx = Number(idxStr) || 0;
+    const st = STAGES[idx] || STAGES[0];
+    if (m === 'free') {
+      const s = SEASONS[st.season - 1] || SEASONS[0];
+      return `Endless Labirin • ${s.label} (${s.title})`;
+    }
+    return `Story ${st.num}: ${st.name}`;
+  }
+
+  _renderCoopLobby(roster, code, isHost, modeStr = null) {
     this._updateCoopViewState();
     this.el.lobbyRoomCode.textContent = code || '-----';
+    if (!isHost && this.el.coopClientModeBadge) {
+      this.el.coopClientModeBadge.textContent = `Mode Host: ${this._describeCoopMode(modeStr || this.coop.selectedMode)}`;
+    }
+    if (!isHost && this.el.btnCoopReady) {
+      this.el.btnCoopReady.textContent = this.coop.selfReady ? '✅ SIAP! (KLIK BATAL)' : '⏳ KLIK SIAP MABAR';
+      this.el.btnCoopReady.classList.toggle('ready-on', !!this.coop.selfReady);
+    }
+
+    const HUES = [0, 150, 230, 310];
+    const heroSeen = {};
     this.el.coopRosterGrid.innerHTML = '';
     roster.forEach((r) => {
       const h = HEROES[r.heroId] || HEROES.raka;
+      const skinIdx = heroSeen[h.id] || 0;
+      heroSeen[h.id] = skinIdx + 1;
+      const hue = HUES[skinIdx % HUES.length];
+      const readyTxt = r.isHost ? '👑 HOST' : r.ready ? '✅ SIAP' : '⏳ BELUM';
+      const readyColor = (r.isHost || r.ready) ? '#4ade80' : '#fca5a5';
       const slot = document.createElement('div');
       slot.className = 'roster-slot';
       slot.innerHTML = `
-        <img src="${h.portrait}" alt="${h.name}" />
+        <img src="${h.portrait}" alt="${h.name}" style="${hue ? `filter:hue-rotate(${hue}deg) saturate(1.2);` : ''}" />
         <div>
           <div style="font-size:12px;font-weight:900;color:#fde047;">
-            ${r.name} ${r.isHost ? '👑' : ''}
+            ${r.name} <span style="font-size:10px;color:${readyColor};">${readyTxt}</span>
           </div>
-          <div style="font-size:10px;color:#38bdf8;">${h.name} • ${h.role}</div>
+          <div style="font-size:10px;color:#38bdf8;">${h.name}${skinIdx > 0 ? ` • 🎨 Skin #${skinIdx + 1}` : ''}</div>
+          <div style="font-size:9px;color:#cbd5e1;">🏺 Pusaka: ${(r.relics || []).length}/2</div>
         </div>
       `;
       this.el.coopRosterGrid.appendChild(slot);
     });
+
+    const takenBy = {};
+    roster.forEach((r) => {
+      if (r.id !== this.coop.selfId) takenBy[r.heroId] = r.name;
+    });
+    Array.from(this.el.coopHeroSelect.options).forEach((opt) => {
+      const h = HEROES[opt.value];
+      if (!h) return;
+      opt.textContent = takenBy[h.id]
+        ? `${h.name} (${h.role}) [Dipakai ${takenBy[h.id]} → Skin Beda]`
+        : `${h.name} (${h.role})`;
+    });
+
     if (isHost) this._populateCoopStageSelect();
   }
 
@@ -669,6 +749,7 @@ class AppController {
             this.save.equippedRelics = [eq[1], r.id];
           }
           writeSave(this.save);
+          this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
           this.sound.hapticTap();
           this.renderMenu();
         });
@@ -696,6 +777,9 @@ class AppController {
     this.el.resultModal.classList.add('hidden');
     this.el.levelUpModal.classList.add('hidden');
     this.el.coopUpgradeBar.classList.add('hidden');
+    this.el.coopQuickBar?.classList.toggle('hidden', !cfg.coop);
+    this.el.coopPartyHud?.classList.toggle('hidden', !cfg.coop);
+    this.el.btnCoopRally?.classList.toggle('hidden', !(cfg.coop && cfg.coop.isHost));
     this.el.hud.classList.remove('hidden');
 
     this.engine.startRun({
@@ -749,7 +833,7 @@ class AppController {
     this.el.btnAutoUpg.classList.toggle('on', !!this.save.autoUpgrade);
   }
 
-  updateHud({ player, shards, phaseTitle, objective, buffs }) {
+  updateHud({ player, shards, phaseTitle, objective, buffs, party = [] }) {
     this.el.hudLevelBadge.textContent = `LV. ${player.level}`;
     const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
     this.el.hudHpFill.style.width = `${hpPct}%`;
@@ -795,6 +879,30 @@ class AppController {
       this.el.hudBuffStrip.innerHTML = buffs
         .map((b) => `<span class="buff-chip">${b}</span>`)
         .join('');
+    }
+
+    // Co-op Party HUD HP Bars (teammates)
+    if (this.el.coopPartyHud) {
+      const mates = party.filter((m) => !m.isSelf);
+      if (mates.length === 0) {
+        this.el.coopPartyHud.classList.add('hidden');
+      } else {
+        this.el.coopPartyHud.classList.remove('hidden');
+        this.el.coopPartyHud.innerHTML = mates.map((m) => {
+          const pct = Math.max(0, Math.min(100, (m.hp / Math.max(1, m.maxHp)) * 100));
+          return `
+            <div class="party-chip ${m.downed ? 'downed' : ''}">
+              <div class="party-row">
+                <span>${m.icon} ${m.name}</span>
+                <span style="color:#fde047;">LV.${m.lv}</span>
+              </div>
+              <div class="bar-wrap" style="height:8px;">
+                <div class="bar-fill" style="width:${pct}%;background:${m.downed ? '#ef4444' : '#38bdf8'};"></div>
+                <span class="bar-label" style="font-size:8px;">${m.downed ? 'TUMBANG!' : `${m.hp}/${m.maxHp}`}</span>
+              </div>
+            </div>`;
+        }).join('');
+      }
     }
   }
 
@@ -862,11 +970,16 @@ class AppController {
   handleStageEnd(res) {
     this.el.coopUpgradeBar.classList.add('hidden');
     const stageObj = STAGES[res.stageIndex ?? res.stage?.index ?? 0] || STAGES[0];
-    this.save.shards += res.shards;
+    const myId = this.coop.active ? this.coop.selfId : 'local';
+    const myShards = res.shardsBy ? (res.shardsBy[myId] ?? res.shards) : res.shards;
+    const myLevel = res.levelBy ? (res.levelBy[myId] ?? res.level) : res.level;
+    const myRelicId = res.relicBy ? (res.relicBy[myId] || null) : res.droppedRelicId;
+
+    this.save.shards += myShards;
     let newRelic = null;
-    if (res.droppedRelicId && !this.save.relics.includes(res.droppedRelicId)) {
-      this.save.relics.push(res.droppedRelicId);
-      newRelic = RELICS.find((r) => r.id === res.droppedRelicId) || null;
+    if (myRelicId && !this.save.relics.includes(myRelicId)) {
+      this.save.relics.push(myRelicId);
+      newRelic = RELICS.find((r) => r.id === myRelicId) || null;
       if (newRelic && this.save.equippedRelics.length < 2) this.save.equippedRelics.push(newRelic.id);
     }
     if (res.mode === 'free') {
@@ -883,6 +996,7 @@ class AppController {
       }
     }
     writeSave(this.save);
+    this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
 
     const showSummary = () => {
       this.el.btnResume.classList.add('hidden');
@@ -909,11 +1023,11 @@ class AppController {
       this.el.btnRetry.classList.toggle('hidden', !canHostAdvance);
 
       this.el.resultStats.innerHTML = `
-        <div>Level Akhir: <strong>LV. ${res.level}</strong></div>
+        <div>Level Akhir: <strong>LV. ${myLevel}</strong></div>
         <div>Zombie Terbasmi: <strong>${res.kills}</strong></div>
-        <div>Soul Shards: <strong style="color:#38bdf8">+◆ ${res.shards}</strong></div>
+        <div>Soul Shards: <strong style="color:#38bdf8">+◆ ${myShards}</strong></div>
         <div>Total Shards: <strong>◆ ${this.save.shards}</strong></div>
-        ${newRelic ? `<div style="grid-column:1/-1;color:#fde047;text-align:center;">🏺 PUSAKA BARU: <strong>${newRelic.icon} ${newRelic.name}</strong><br/><small>${newRelic.desc}</small></div>` : ''}
+        ${newRelic ? `<div style="grid-column:1/-1;color:#fde047;text-align:center;">🏺 PUSAKA BARU: <strong>${newRelic.icon} ${newRelic.name}</strong><br/><small>${newRelic.desc}</small></div>` : (res.relicBy && Object.keys(res.relicBy).length > 0 ? `<div style="grid-column:1/-1;color:#94a3b8;text-align:center;">🏺 Kamu tidak kebagian drop Pusaka kali ini.</div>` : '')}
         ${res.victory && stageObj.unlockHero && HEROES[stageObj.unlockHero] ? `<div style="grid-column:1/-1;color:#4ade80;text-align:center;">🎉 HERO BARU TERBUKA: <strong>${HEROES[stageObj.unlockHero].name}</strong></div>` : ''}
       `;
       this.el.resultModal.classList.remove('hidden');
