@@ -1,0 +1,844 @@
+import { SoundSystem } from './audio.js';
+import { InputController } from './input.js';
+import { SpriteBank } from './sprites.js';
+import { HEROES, SEASONS, STAGES, SHOP_ITEMS } from './data.js';
+import { GameEngine } from './engine.js';
+import { CoopSession } from './net.js';
+
+const SAVE_KEY = 'peringkat_nol_rpg_save_v2';
+
+function loadSave() {
+  const fallback = {
+    unlockedStage: 0,
+    storyHeroes: ['raka'],
+    shards: 0,
+    bestWave: 0,
+    bestKills: 0,
+    playerName: 'Pemburu',
+    autoUpgrade: false,
+    shop: { hp: 0, atk: 0, spd: 0, xp: 0 },
+  };
+  try {
+    const raw = localStorage.getItem(SAVE_KEY) || localStorage.getItem('peringkat_nol_rpg_save_v1');
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return {
+      unlockedStage: Math.max(0, Math.min(STAGES.length - 1, Number(parsed.unlockedStage) || 0)),
+      storyHeroes: Array.isArray(parsed.storyHeroes) && parsed.storyHeroes.length
+        ? parsed.storyHeroes
+        : ['raka'],
+      shards: Math.max(0, Math.floor(Number(parsed.shards) || 0)),
+      bestWave: Math.max(0, Math.floor(Number(parsed.bestWave) || 0)),
+      bestKills: Math.max(0, Math.floor(Number(parsed.bestKills) || 0)),
+      playerName: typeof parsed.playerName === 'string' && parsed.playerName.trim()
+        ? parsed.playerName.trim().slice(0, 12)
+        : 'Pemburu',
+      autoUpgrade: !!parsed.autoUpgrade,
+      shop: {
+        hp: Math.max(0, Math.floor(Number(parsed.shop?.hp) || 0)),
+        atk: Math.max(0, Math.floor(Number(parsed.shop?.atk) || 0)),
+        spd: Math.max(0, Math.floor(Number(parsed.shop?.spd) || 0)),
+        xp: Math.max(0, Math.floor(Number(parsed.shop?.xp) || 0)),
+      },
+    };
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function writeSave(data) {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+  } catch (_) {}
+}
+
+class AppController {
+  constructor() {
+    this.save = loadSave();
+    this.selectedSeason = Math.min(5, Math.floor(this.save.unlockedStage / 10) + 1);
+    this.selectedStoryHero = 'raka';
+    this.selectedFreeHero = 'raka';
+    this.activeRunConfig = null;
+
+    this.canvas = document.getElementById('gameCanvas');
+    this.sound = new SoundSystem();
+    this.sprites = new SpriteBank();
+    this.input = new InputController(this.canvas, this.sound);
+
+    this.coop = new CoopSession({
+      onRosterChange: (roster, code, isHost) => this._renderCoopLobby(roster, code, isHost),
+      onStatusChange: (txt) => {
+        if (this.el.coopStatusText) this.el.coopStatusText.textContent = txt;
+      },
+      onMatchStart: (payload) => this._handleCoopMatchStart(payload),
+      onWorldSnapshot: (snap) => this.engine.applyWorldSnapshot(snap),
+      onClientInput: (peerId, pkt) => this.engine.receiveRemoteInput(peerId, pkt),
+      onClientUpgrade: (peerId, upgId) => this.engine.receiveRemoteUpgrade(peerId, upgId),
+      onMatchEnd: (res) => {
+        this.engine.stop();
+        this.handleStageEnd(res);
+      },
+      onSessionClosed: () => {
+        this.engine.stop();
+        this._updateCoopViewState();
+        this.backToMenu('coop');
+      },
+    });
+
+    this.engine = new GameEngine(this.canvas, this.sprites, this.sound, this.input, {
+      onHudUpdate: (info) => this.updateHud(info),
+      onLevelUpPrompt: (lv, choices, stacks) => this.showLevelUpPrompt(lv, choices, stacks),
+      onHideUpgradeBar: () => this.el.coopUpgradeBar?.classList.add('hidden'),
+      onUpgradeTimerTick: (sec) => {
+        if (this.el.quickUpgTimer) this.el.quickUpgTimer.textContent = `Auto ${sec}d`;
+      },
+      onStageEnd: (res) => this.handleStageEnd(res),
+      onBossUpdate: (boss) => this.updateBossHud(boss),
+      onSendNetInput: (pkt) => this.coop.sendInputToHost(pkt),
+      onSendUpgradeChoice: (upgId) => this.coop.sendUpgradeChoiceToHost(upgId),
+      onBroadcastSnapshot: (snap) => this.coop.broadcastSnapshot(snap),
+      onBroadcastMatchEnd: (res) => this.coop.broadcastMatchEnd(res),
+    });
+    this.engine.setAutoUpgrade(this.save.autoUpgrade);
+
+    this.dialogueQueue = [];
+    this.dialogueDoneCb = null;
+
+    this._cacheDom();
+    this._bindUiEvents();
+    this.renderMenu();
+    this._checkDeepLinkRoom();
+  }
+
+  _cacheDom() {
+    this.el = {
+      hud: document.getElementById('hud'),
+      menuScreen: document.getElementById('menuScreen'),
+      tabStory: document.getElementById('tabStory'),
+      tabFree: document.getElementById('tabFree'),
+      tabCoop: document.getElementById('tabCoop'),
+      tabShop: document.getElementById('tabShop'),
+      panelStory: document.getElementById('panelStory'),
+      panelFree: document.getElementById('panelFree'),
+      panelCoop: document.getElementById('panelCoop'),
+      panelShop: document.getElementById('panelShop'),
+
+      seasonTabs: document.getElementById('seasonTabs'),
+      seasonBanner: document.getElementById('seasonBanner'),
+      storyHeroBar: document.getElementById('storyHeroBar'),
+      storyStageList: document.getElementById('storyStageList'),
+
+      freeHeroGrid: document.getElementById('freeHeroGrid'),
+      freeArenaSelect: document.getElementById('freeArenaSelect'),
+      btnStartFree: document.getElementById('btnStartFree'),
+
+      coopNameInput: document.getElementById('coopNameInput'),
+      coopHeroSelect: document.getElementById('coopHeroSelect'),
+      coopConnectControls: document.getElementById('coopConnectControls'),
+      btnCreateRoom: document.getElementById('btnCreateRoom'),
+      coopCodeInput: document.getElementById('coopCodeInput'),
+      btnJoinRoom: document.getElementById('btnJoinRoom'),
+      coopLobbyBox: document.getElementById('coopLobbyBox'),
+      lobbyRoomCode: document.getElementById('lobbyRoomCode'),
+      btnCopyInvite: document.getElementById('btnCopyInvite'),
+      btnLeaveRoom: document.getElementById('btnLeaveRoom'),
+      coopStatusText: document.getElementById('coopStatusText'),
+      coopRosterGrid: document.getElementById('coopRosterGrid'),
+      coopHostControls: document.getElementById('coopHostControls'),
+      coopModeSelect: document.getElementById('coopModeSelect'),
+      btnStartCoopMatch: document.getElementById('btnStartCoopMatch'),
+      coopClientWaitMsg: document.getElementById('coopClientWaitMsg'),
+
+      shopShardCount: document.getElementById('shopShardCount'),
+      shopGrid: document.getElementById('shopGrid'),
+      btnResetSave: document.getElementById('btnResetSave'),
+
+      hudPortrait: document.getElementById('hudPortrait'),
+      hudHeroName: document.getElementById('hudHeroName'),
+      hudLevelBadge: document.getElementById('hudLevelBadge'),
+      hudHpFill: document.getElementById('hudHpFill'),
+      hudHpText: document.getElementById('hudHpText'),
+      hudXpFill: document.getElementById('hudXpFill'),
+      hudXpText: document.getElementById('hudXpText'),
+      hudFeverFill: document.getElementById('hudFeverFill'),
+      hudFeverText: document.getElementById('hudFeverText'),
+      hudComboBadge: document.getElementById('hudComboBadge'),
+      btnAutoUpg: document.getElementById('btnAutoUpg'),
+      hudStageTitle: document.getElementById('hudStageTitle'),
+      hudObjective: document.getElementById('hudObjective'),
+      hudShards: document.getElementById('hudShards'),
+      hudBuffStrip: document.getElementById('hudBuffStrip'),
+      btnSound: document.getElementById('btnSound'),
+      btnPause: document.getElementById('btnPause'),
+
+      coopUpgradeBar: document.getElementById('coopUpgradeBar'),
+      quickUpgLabel: document.getElementById('quickUpgLabel'),
+      quickUpgTimer: document.getElementById('quickUpgTimer'),
+      coopUpgradeBtns: document.getElementById('coopUpgradeBtns'),
+
+      iconAttack: document.getElementById('iconAttack'),
+      iconSkill: document.getElementById('iconSkill'),
+      labelSkill: document.getElementById('labelSkill'),
+      iconUlti: document.getElementById('iconUlti'),
+      labelUlti: document.getElementById('labelUlti'),
+      cdDash: document.getElementById('cdDash'),
+      cdSkill: document.getElementById('cdSkill'),
+      cdUlti: document.getElementById('cdUlti'),
+
+      bossHud: document.getElementById('bossHud'),
+      bossPortrait: document.getElementById('bossPortrait'),
+      bossName: document.getElementById('bossName'),
+      bossHpFill: document.getElementById('bossHpFill'),
+      bossHpText: document.getElementById('bossHpText'),
+
+      dialogueModal: document.getElementById('dialogueModal'),
+      dlgPortrait: document.getElementById('dlgPortrait'),
+      dlgSpeaker: document.getElementById('dlgSpeaker'),
+      dlgText: document.getElementById('dlgText'),
+      btnNextDlg: document.getElementById('btnNextDlg'),
+      btnSkipDlg: document.getElementById('btnSkipDlg'),
+
+      levelUpModal: document.getElementById('levelUpModal'),
+      lvupTitle: document.getElementById('lvupTitle'),
+      upgradeCards: document.getElementById('upgradeCards'),
+
+      resultModal: document.getElementById('resultModal'),
+      resultBadge: document.getElementById('resultBadge'),
+      resultTitle: document.getElementById('resultTitle'),
+      resultDesc: document.getElementById('resultDesc'),
+      resultStats: document.getElementById('resultStats'),
+      btnResume: document.getElementById('btnResume'),
+      btnNextStage: document.getElementById('btnNextStage'),
+      btnRetry: document.getElementById('btnRetry'),
+      btnBackMenu: document.getElementById('btnBackMenu'),
+    };
+    this.el.coopNameInput.value = this.save.playerName || 'Pemburu';
+  }
+
+  switchTab(tab) {
+    this.sound.unlock();
+    const map = {
+      story: [this.el.tabStory, this.el.panelStory],
+      free: [this.el.tabFree, this.el.panelFree],
+      coop: [this.el.tabCoop, this.el.panelCoop],
+      shop: [this.el.tabShop, this.el.panelShop],
+    };
+    Object.values(map).forEach(([b, p]) => {
+      b.classList.remove('active');
+      p.classList.add('hidden');
+    });
+    const chosen = map[tab] || map.story;
+    chosen[0].classList.add('active');
+    chosen[1].classList.remove('hidden');
+    this.renderMenu();
+  }
+
+  _bindUiEvents() {
+    this.el.tabStory.addEventListener('click', () => this.switchTab('story'));
+    this.el.tabFree.addEventListener('click', () => this.switchTab('free'));
+    this.el.tabCoop.addEventListener('click', () => this.switchTab('coop'));
+    this.el.tabShop.addEventListener('click', () => this.switchTab('shop'));
+
+    this.el.btnStartFree.addEventListener('click', () => {
+      const stageIdx = Number(this.el.freeArenaSelect.value) || 0;
+      this.launchGame({ mode: 'free', stageIndex: stageIdx, heroId: this.selectedFreeHero });
+    });
+
+    // Co-op Lobby bindings
+    this.el.coopNameInput.addEventListener('change', () => {
+      this.save.playerName = this.el.coopNameInput.value.trim().slice(0, 12) || 'Pemburu';
+      writeSave(this.save);
+    });
+
+    this.el.coopHeroSelect.addEventListener('change', () => {
+      this.coop.updateSelfHero(this.el.coopHeroSelect.value);
+    });
+
+    this.el.btnCreateRoom.addEventListener('click', async () => {
+      const name = this.el.coopNameInput.value.trim() || 'Host';
+      const heroId = this.el.coopHeroSelect.value || 'raka';
+      this.save.playerName = name;
+      writeSave(this.save);
+      await this.coop.createRoom(name, heroId);
+      this._updateCoopViewState();
+    });
+
+    this.el.btnJoinRoom.addEventListener('click', async () => {
+      const code = this.el.coopCodeInput.value.trim().toUpperCase();
+      const name = this.el.coopNameInput.value.trim() || 'Rekan';
+      const heroId = this.el.coopHeroSelect.value || 'mina';
+      this.save.playerName = name;
+      writeSave(this.save);
+      await this.coop.joinRoom(code, name, heroId);
+      this._updateCoopViewState();
+    });
+
+    this.el.btnLeaveRoom.addEventListener('click', () => {
+      this.coop.leaveRoom();
+      this._updateCoopViewState();
+    });
+
+    this.el.btnCopyInvite.addEventListener('click', async () => {
+      const url = `${window.location.origin}${window.location.pathname}?room=${this.coop.roomCode}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        this.el.btnCopyInvite.textContent = '✅ Link Tersalin!';
+      } catch (_) {
+        this.el.btnCopyInvite.textContent = `Kode: ${this.coop.roomCode}`;
+      }
+      setTimeout(() => {
+        this.el.btnCopyInvite.textContent = '📋 Salin Link Invite';
+      }, 2200);
+    });
+
+    this.el.btnStartCoopMatch.addEventListener('click', () => {
+      if (!this.coop.active || !this.coop.isHost) return;
+      const val = this.el.coopModeSelect.value || 'story:0';
+      const [mode, idxStr] = val.split(':');
+      this.coop.hostStartMatch({
+        mode: mode === 'free' ? 'free' : 'story',
+        stageIndex: Number(idxStr) || 0,
+      });
+    });
+
+    this.el.btnResetSave.addEventListener('click', () => {
+      localStorage.removeItem(SAVE_KEY);
+      localStorage.removeItem('peringkat_nol_rpg_save_v1');
+      this.save = loadSave();
+      this.selectedSeason = 1;
+      this.selectedStoryHero = 'raka';
+      this.renderMenu();
+    });
+
+    this.el.btnSound.addEventListener('click', () => {
+      const muted = this.sound.toggleMute();
+      this.el.btnSound.textContent = muted ? '🔇' : '🔊';
+    });
+
+    this.el.btnAutoUpg.addEventListener('click', () => {
+      this.save.autoUpgrade = !this.save.autoUpgrade;
+      writeSave(this.save);
+      this._syncAutoUpgBtn();
+      this.engine.setAutoUpgrade(this.save.autoUpgrade);
+    });
+    this._syncAutoUpgBtn();
+
+    this.el.btnPause.addEventListener('click', () => {
+      if (!this.engine.running || this.engine.upgrading || this.engine.inCutscene) return;
+      if (this.engine.isCoop) {
+        this.backToMenu('coop');
+        return;
+      }
+      this.openPauseModal();
+    });
+
+    this.el.btnResume.addEventListener('click', () => {
+      this.el.resultModal.classList.add('hidden');
+      this.engine.setPaused(false);
+    });
+
+    this.el.btnRetry.addEventListener('click', () => {
+      this.el.resultModal.classList.add('hidden');
+      if (this.coop.active) {
+        if (this.coop.isHost && this.activeRunConfig) {
+          this.coop.hostStartMatch({
+            mode: this.activeRunConfig.mode,
+            stageIndex: this.activeRunConfig.stageIndex,
+          });
+        } else {
+          this.backToMenu('coop');
+        }
+        return;
+      }
+      if (this.activeRunConfig) this.launchGame(this.activeRunConfig);
+    });
+
+    this.el.btnNextStage.addEventListener('click', () => {
+      this.el.resultModal.classList.add('hidden');
+      if (!this.activeRunConfig) return;
+      const nextIdx = Math.min(STAGES.length - 1, this.activeRunConfig.stageIndex + 1);
+      this.selectedSeason = STAGES[nextIdx].season;
+      if (this.coop.active && this.coop.isHost) {
+        this.coop.hostStartMatch({ mode: 'story', stageIndex: nextIdx });
+      } else {
+        this.launchGame({ mode: 'story', stageIndex: nextIdx, heroId: this.selectedStoryHero });
+      }
+    });
+
+    this.el.btnBackMenu.addEventListener('click', () => {
+      this.backToMenu(this.coop.active ? 'coop' : 'story');
+    });
+
+    this.el.btnNextDlg.addEventListener('click', () => this._advanceDialogue());
+    this.el.btnSkipDlg.addEventListener('click', () => {
+      this.dialogueQueue = [];
+      this._advanceDialogue();
+    });
+  }
+
+  _checkDeepLinkRoom() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const room = params.get('room');
+      if (room && room.trim().length >= 3) {
+        this.el.coopCodeInput.value = room.trim().toUpperCase();
+        this.switchTab('coop');
+      }
+    } catch (_) {}
+  }
+
+  backToMenu(tab = 'story') {
+    this.engine.stop();
+    this.sound.stopBgm();
+    this.el.resultModal.classList.add('hidden');
+    this.el.levelUpModal.classList.add('hidden');
+    this.el.coopUpgradeBar.classList.add('hidden');
+    this.el.dialogueModal.classList.add('hidden');
+    this.el.hud.classList.add('hidden');
+    this.el.menuScreen.classList.remove('hidden');
+    this.switchTab(tab);
+  }
+
+  _updateCoopViewState() {
+    if (this.coop.active) {
+      this.el.coopConnectControls.classList.add('hidden');
+      this.el.coopLobbyBox.classList.remove('hidden');
+      this.el.lobbyRoomCode.textContent = this.coop.roomCode;
+      if (this.coop.isHost) {
+        this.el.coopHostControls.classList.remove('hidden');
+        this.el.coopClientWaitMsg.classList.add('hidden');
+        this._populateCoopStageSelect();
+      } else {
+        this.el.coopHostControls.classList.add('hidden');
+        this.el.coopClientWaitMsg.classList.remove('hidden');
+      }
+    } else {
+      this.el.coopConnectControls.classList.remove('hidden');
+      this.el.coopLobbyBox.classList.add('hidden');
+    }
+  }
+
+  _populateCoopStageSelect() {
+    this.el.coopModeSelect.innerHTML = '';
+    // Unlocked story chapters + Free play arenas
+    for (let i = 0; i <= this.save.unlockedStage; i++) {
+      const st = STAGES[i];
+      const opt = document.createElement('option');
+      opt.value = `story:${st.index}`;
+      opt.textContent = `Story ${st.num}: ${st.name}`;
+      if (i === this.save.unlockedStage) opt.selected = true;
+      this.el.coopModeSelect.appendChild(opt);
+    }
+    SEASONS.forEach((s) => {
+      const stIdx = (s.id - 1) * 10;
+      const opt = document.createElement('option');
+      opt.value = `free:${stIdx}`;
+      opt.textContent = `Endless Zombie • Biome ${s.label} (${s.title})`;
+      this.el.coopModeSelect.appendChild(opt);
+    });
+  }
+
+  _renderCoopLobby(roster, code, isHost) {
+    this._updateCoopViewState();
+    this.el.lobbyRoomCode.textContent = code || '-----';
+    this.el.coopRosterGrid.innerHTML = '';
+    roster.forEach((r) => {
+      const h = HEROES[r.heroId] || HEROES.raka;
+      const slot = document.createElement('div');
+      slot.className = 'roster-slot';
+      slot.innerHTML = `
+        <img src="${h.portrait}" alt="${h.name}" />
+        <div>
+          <div style="font-size:12px;font-weight:900;color:#fde047;">
+            ${r.name} ${r.isHost ? '👑' : ''}
+          </div>
+          <div style="font-size:10px;color:#38bdf8;">${h.name} • ${h.role}</div>
+        </div>
+      `;
+      this.el.coopRosterGrid.appendChild(slot);
+    });
+    if (isHost) this._populateCoopStageSelect();
+  }
+
+  _handleCoopMatchStart(payload) {
+    const me = payload.roster?.find((r) => r.id === this.coop.selfId);
+    const myHeroId = me?.heroId || this.el.coopHeroSelect.value || 'raka';
+    this.launchGame({
+      mode: payload.mode || 'story',
+      stageIndex: Number(payload.stageIndex) || 0,
+      heroId: myHeroId,
+      coop: {
+        isHost: this.coop.isHost,
+        selfId: this.coop.selfId,
+        roster: payload.roster || [],
+      },
+    });
+  }
+
+  renderMenu() {
+    // 1. 5-Season Selector Tabs
+    this.el.seasonTabs.innerHTML = '';
+    SEASONS.forEach((s) => {
+      const firstStageIdx = (s.id - 1) * 10;
+      const seasonUnlocked = this.save.unlockedStage >= firstStageIdx;
+      const clearedInSeason = Math.max(0, Math.min(10, this.save.unlockedStage - firstStageIdx));
+      const btn = document.createElement('button');
+      btn.className = `season-pill ${this.selectedSeason === s.id ? 'active' : ''} ${!seasonUnlocked ? 'locked-season' : ''}`;
+      btn.innerHTML = `${s.label} ${seasonUnlocked ? `(${clearedInSeason}/10)` : '🔒'}`;
+      btn.addEventListener('click', () => {
+        this.selectedSeason = s.id;
+        this.renderMenu();
+      });
+      this.el.seasonTabs.appendChild(btn);
+    });
+
+    const curSeason = SEASONS[this.selectedSeason - 1] || SEASONS[0];
+    this.el.seasonBanner.innerHTML = `
+      <strong>${curSeason.label}: ${curSeason.title} (${curSeason.episodes})</strong><br/>
+      <span>${curSeason.summary}</span>
+    `;
+
+    // Story Hero Selector (starts with Raka, unlocks Mina Ch.4, Garan Ch.8, Kael Ch.20)
+    if (!this.save.storyHeroes.includes(this.selectedStoryHero)) {
+      this.selectedStoryHero = 'raka';
+    }
+    this.el.storyHeroBar.innerHTML = `<span>Karakter Story Terbuka:</span>`;
+    this.save.storyHeroes.forEach((hid) => {
+      const h = HEROES[hid];
+      if (!h) return;
+      const chip = document.createElement('button');
+      chip.className = `story-hero-chip ${this.selectedStoryHero === hid ? 'active' : ''}`;
+      chip.textContent = `${h.attackIcon} ${h.name}`;
+      chip.addEventListener('click', () => {
+        this.selectedStoryHero = hid;
+        this.renderMenu();
+      });
+      this.el.storyHeroBar.appendChild(chip);
+    });
+
+    // 10 Chapters of the Selected Season
+    this.el.storyStageList.innerHTML = '';
+    const seasonStages = STAGES.filter((st) => st.season === this.selectedSeason);
+    seasonStages.forEach((st) => {
+      const unlocked = st.index <= this.save.unlockedStage;
+      const cleared = st.index < this.save.unlockedStage;
+      const card = document.createElement('div');
+      card.className = `stage-card ${unlocked ? 'unlocked' : 'locked'}`;
+      card.innerHTML = `
+        <img src="${st.portrait}" alt="${st.name}" />
+        <div class="stage-info">
+          <span class="stage-num">${st.num} ${cleared ? '✅ SELESAI' : unlocked ? '• TERBUKA' : '🔒 TERKUNCI'}</span>
+          <div class="stage-name">${st.name}</div>
+          <div class="stage-boss">${st.bossLabel}</div>
+        </div>
+      `;
+      if (unlocked) {
+        card.addEventListener('click', () => {
+          this.launchGame({ mode: 'story', stageIndex: st.index, heroId: this.selectedStoryHero });
+        });
+      }
+      this.el.storyStageList.appendChild(card);
+    });
+
+    // 2. Free Play Heroes
+    this.el.freeHeroGrid.innerHTML = '';
+    Object.values(HEROES).forEach((h) => {
+      const card = document.createElement('div');
+      card.className = `hero-select-card ${this.selectedFreeHero === h.id ? 'selected' : ''}`;
+      card.innerHTML = `
+        <div class="hero-card-top">
+          <img src="${h.portrait}" alt="${h.name}" />
+          <div>
+            <strong>${h.name}</strong>
+            <div class="hero-role">${h.role}</div>
+            <div style="font-size:10px;color:#fde047;">HP ${h.baseHp} • ATK ${h.baseAtk}</div>
+          </div>
+        </div>
+        <div class="hero-stats-mini">${h.desc}</div>
+      `;
+      card.addEventListener('click', () => {
+        this.selectedFreeHero = h.id;
+        this.renderMenu();
+      });
+      this.el.freeHeroGrid.appendChild(card);
+    });
+
+    // 3. Co-op state
+    this._updateCoopViewState();
+
+    // 4. Soul Shop
+    this.el.shopShardCount.textContent = `◆ ${this.save.shards}`;
+    this.el.shopGrid.innerHTML = '';
+    SHOP_ITEMS.forEach((item) => {
+      const lv = this.save.shop[item.id] || 0;
+      const maxed = lv >= item.maxLv;
+      const cost = item.baseCost + lv * item.costStep;
+      const canBuy = !maxed && this.save.shards >= cost;
+      const card = document.createElement('div');
+      card.className = 'shop-card';
+      card.innerHTML = `
+        <div>
+          <h4>${item.name} (Lv.${lv}/${item.maxLv})</h4>
+          <p>${item.desc}</p>
+        </div>
+        <button class="${canBuy ? 'primary-btn' : 'ghost-btn'}" ${!canBuy ? 'disabled' : ''} style="width:100%;padding:7px;">
+          ${maxed ? 'MAX LEVEL' : `BELI • ◆ ${cost}`}
+        </button>
+      `;
+      const btn = card.querySelector('button');
+      if (canBuy) {
+        btn.addEventListener('click', () => {
+          this.save.shards -= cost;
+          this.save.shop[item.id] = lv + 1;
+          writeSave(this.save);
+          this.sound.playLevelUp();
+          this.renderMenu();
+        });
+      }
+      this.el.shopGrid.appendChild(card);
+    });
+  }
+
+  launchGame(cfg) {
+    this.sound.unlock();
+    this.sound.startBgm();
+    this.activeRunConfig = cfg;
+
+    const hero = HEROES[cfg.heroId] || HEROES.raka;
+    this.el.hudPortrait.src = hero.portrait;
+    this.el.hudHeroName.textContent = hero.name;
+    this.el.iconAttack.textContent = hero.attackIcon;
+    this.el.iconSkill.textContent = hero.skillIcon;
+    this.el.labelSkill.textContent = hero.skillName;
+    this.el.iconUlti.textContent = hero.ultiIcon;
+    this.el.labelUlti.textContent = hero.ultiName;
+    this.el.btnPause.textContent = cfg.coop ? '🚪' : '⏸';
+
+    this.el.menuScreen.classList.add('hidden');
+    this.el.resultModal.classList.add('hidden');
+    this.el.levelUpModal.classList.add('hidden');
+    this.el.coopUpgradeBar.classList.add('hidden');
+    this.el.hud.classList.remove('hidden');
+
+    this.engine.startRun({
+      mode: cfg.mode,
+      stageIndex: cfg.stageIndex,
+      heroId: hero.id,
+      shopLevels: this.save.shop,
+      coop: cfg.coop || null,
+    });
+
+    const stage = STAGES[cfg.stageIndex];
+    // Show story dialogue in Solo Story Mode (in Co-op, skip blocking pre-cutscene so players stay synced immediately!)
+    if (!cfg.coop && cfg.mode === 'story' && stage.preDialogue?.length) {
+      this.playDialogue(stage.preDialogue, () => {});
+    }
+  }
+
+  playDialogue(lines, onDone) {
+    if (!lines || !lines.length) {
+      onDone?.();
+      return;
+    }
+    this.dialogueQueue = [...lines];
+    this.dialogueDoneCb = onDone;
+    this.engine.setCutscene(true);
+    this.el.dialogueModal.classList.remove('hidden');
+    this._advanceDialogue();
+  }
+
+  _advanceDialogue() {
+    if (!this.dialogueQueue.length) {
+      this.el.dialogueModal.classList.add('hidden');
+      this.engine.setCutscene(false);
+      const cb = this.dialogueDoneCb;
+      this.dialogueDoneCb = null;
+      cb?.();
+      return;
+    }
+    const cur = this.dialogueQueue.shift();
+    this.el.dlgPortrait.src = cur.portrait;
+    this.el.dlgSpeaker.textContent = cur.speaker;
+    this.el.dlgText.textContent = cur.text;
+    this.sound.playGem();
+  }
+
+  _syncAutoUpgBtn() {
+    if (!this.el.btnAutoUpg) return;
+    this.el.btnAutoUpg.textContent = this.save.autoUpgrade ? 'AUTO: ON ⚡' : 'AUTO: OFF';
+    this.el.btnAutoUpg.classList.toggle('on', !!this.save.autoUpgrade);
+  }
+
+  updateHud({ player, shards, phaseTitle, objective, buffs }) {
+    this.el.hudLevelBadge.textContent = `LV. ${player.level}`;
+    const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
+    this.el.hudHpFill.style.width = `${hpPct}%`;
+    this.el.hudHpText.textContent = player.downed
+      ? 'BUTUH REVIVE!'
+      : `${Math.ceil(player.hp)} / ${player.maxHp}`;
+
+    const xpPct = Math.max(0, Math.min(100, (player.xp / player.xpToNext) * 100));
+    this.el.hudXpFill.style.width = `${xpPct}%`;
+    this.el.hudXpText.textContent = `XP ${player.xp} / ${player.xpToNext}`;
+
+    // Overdrive Fever Bar & Combo Streak Badge
+    if (player.overdriveTimer > 0) {
+      const odPct = Math.max(0, Math.min(100, (player.overdriveTimer / 8.0) * 100));
+      this.el.hudFeverFill.style.width = `${odPct}%`;
+      this.el.hudFeverText.textContent = `🔥 OVERDRIVE ${player.overdriveTimer.toFixed(1)}d`;
+      this.el.hudFeverFill.parentElement.classList.add('fever-active');
+    } else {
+      const fvPct = Math.max(0, Math.min(100, player.fever || 0));
+      this.el.hudFeverFill.style.width = `${fvPct}%`;
+      this.el.hudFeverText.textContent = `OVERDRIVE ${Math.round(fvPct)}%`;
+      this.el.hudFeverFill.parentElement.classList.remove('fever-active');
+    }
+
+    if (player.comboCount >= 3) {
+      this.el.hudComboBadge.classList.remove('hidden');
+      this.el.hudComboBadge.textContent = `🔥 ${player.comboCount} HIT!`;
+    } else {
+      this.el.hudComboBadge.classList.add('hidden');
+    }
+
+    this.el.hudStageTitle.textContent = phaseTitle;
+    this.el.hudObjective.textContent = objective;
+    this.el.hudShards.textContent = `${this.save.shards + shards}`;
+
+    this._setCd(this.el.cdDash, player.dashCdTimer);
+    this._setCd(this.el.cdSkill, player.skillCdTimer);
+    this._setCd(this.el.cdUlti, player.ultiCdTimer);
+
+    const sig = buffs.join('|');
+    if (this._lastBuffSig !== sig) {
+      this._lastBuffSig = sig;
+      this.el.hudBuffStrip.innerHTML = buffs
+        .map((b) => `<span class="buff-chip">${b}</span>`)
+        .join('');
+    }
+  }
+
+  _setCd(el, val) {
+    if (val > 0.08) {
+      el.classList.remove('hidden');
+      el.textContent = val >= 1 ? Math.ceil(val) : val.toFixed(1);
+    } else {
+      el.classList.add('hidden');
+    }
+  }
+
+  updateBossHud(boss) {
+    if (!boss) {
+      this.el.bossHud.classList.add('hidden');
+      return;
+    }
+    this.el.bossHud.classList.remove('hidden');
+    this.el.bossPortrait.src = boss.portrait;
+    this.el.bossName.textContent = boss.name;
+    const pct = Math.max(0, Math.min(100, (boss.hp / boss.maxHp) * 100));
+    this.el.bossHpFill.style.width = `${pct}%`;
+    this.el.bossHpText.textContent = `${Math.ceil(boss.hp)} / ${boss.maxHp}`;
+  }
+
+  showLevelUpPrompt(level, choices, stacks = {}) {
+    // Always Non-Blocking Quick-Upgrade Strip! Never freezes combat or hides the battlefield!
+    if (this.el.quickUpgLabel) {
+      this.el.quickUpgLabel.textContent = `⚡ LV.${level}! Pilih Berkah (atau tekan 1/2/3):`;
+    }
+    this.el.coopUpgradeBtns.innerHTML = '';
+    choices.forEach((upg, idx) => {
+      const nextLv = (stacks[upg.id] || 0) + 1;
+      const evoTag = nextLv === 3 ? ' 🌟EVO!' : ` (Lv.${nextLv})`;
+      const b = document.createElement('button');
+      b.className = 'coop-upg-btn';
+      b.innerHTML = `<span style="color:#fde047">[${idx + 1}]</span> ${upg.icon} ${upg.shortLabel || upg.title}${evoTag}`;
+      b.title = upg.desc;
+      b.addEventListener('click', () => {
+        this.el.coopUpgradeBar.classList.add('hidden');
+        this.engine.applyUpgrade(upg);
+      });
+      this.el.coopUpgradeBtns.appendChild(b);
+    });
+    this.el.coopUpgradeBar.classList.remove('hidden');
+  }
+
+  openPauseModal() {
+    this.engine.setPaused(true);
+    const p = this.engine.player;
+    this.el.resultBadge.textContent = 'GAME DIJEDA';
+    this.el.resultTitle.textContent = 'PAUSE';
+    this.el.resultDesc.textContent = 'Istirahat sejenak sebelum kembali menebas zombie dungeon.';
+    this.el.resultStats.innerHTML = `
+      <div>Karakter: <strong>${p.cfg.name} (LV.${p.level})</strong></div>
+      <div>Zombie Terbasmi: <strong>${this.engine.kills}</strong></div>
+      <div>ATK Mult: <strong>${Math.round(p.atkMult * 100)}%</strong></div>
+      <div>Soul Shards: <strong>+${this.engine.shardsEarned}</strong></div>
+    `;
+    this.el.btnResume.classList.remove('hidden');
+    this.el.btnNextStage.classList.add('hidden');
+    this.el.resultModal.classList.remove('hidden');
+  }
+
+  handleStageEnd(res) {
+    this.el.coopUpgradeBar.classList.add('hidden');
+    const stageObj = STAGES[res.stageIndex ?? res.stage?.index ?? 0] || STAGES[0];
+    this.save.shards += res.shards;
+    if (res.mode === 'free') {
+      this.save.bestWave = Math.max(this.save.bestWave, res.wave);
+      this.save.bestKills = Math.max(this.save.bestKills, res.kills);
+    }
+
+    if (res.victory && res.mode === 'story') {
+      if (stageObj.index + 1 > this.save.unlockedStage && stageObj.index + 1 < STAGES.length) {
+        this.save.unlockedStage = stageObj.index + 1;
+      }
+      if (stageObj.unlockHero && !this.save.storyHeroes.includes(stageObj.unlockHero)) {
+        this.save.storyHeroes.push(stageObj.unlockHero);
+      }
+    }
+    writeSave(this.save);
+
+    const showSummary = () => {
+      this.el.btnResume.classList.add('hidden');
+      const canHostAdvance = !this.coop.active || this.coop.isHost;
+      if (res.victory) {
+        this.sound.playLevelUp();
+        this.el.resultBadge.textContent = `${stageObj.num} SELESAI!`;
+        this.el.resultTitle.textContent = 'KEMENANGAN GERHANA';
+        this.el.resultDesc.textContent = stageObj.index < STAGES.length - 1
+          ? `Lantai berhasil diamankan! Lanjut menuju ${STAGES[stageObj.index + 1].num}: ${STAGES[stageObj.index + 1].name}.`
+          : 'Selamat! Kamu telah menamatkan seluruh 5 Season (50 Chapter) Peringkat Nol!';
+        if (res.mode === 'story' && stageObj.index < STAGES.length - 1 && canHostAdvance) {
+          this.el.btnNextStage.classList.remove('hidden');
+        } else {
+          this.el.btnNextStage.classList.add('hidden');
+        }
+      } else {
+        this.el.resultBadge.textContent = res.mode === 'free' ? 'SURVIVAL BERAKHIR' : 'TIM TUMBANG';
+        this.el.resultTitle.textContent = res.mode === 'free' ? `BERTAHAN HINGGA WAVE ${res.wave}` : 'GAME OVER';
+        this.el.resultDesc.textContent = 'Gunakan Soul Shards (◆) di Bengkel Jiwa untuk memperkuat stat permanenmu!';
+        this.el.btnNextStage.classList.add('hidden');
+      }
+
+      this.el.btnRetry.classList.toggle('hidden', !canHostAdvance);
+
+      this.el.resultStats.innerHTML = `
+        <div>Level Akhir: <strong>LV. ${res.level}</strong></div>
+        <div>Zombie Terbasmi: <strong>${res.kills}</strong></div>
+        <div>Soul Shards: <strong style="color:#38bdf8">+◆ ${res.shards}</strong></div>
+        <div>Total Shards: <strong>◆ ${this.save.shards}</strong></div>
+      `;
+      this.el.resultModal.classList.remove('hidden');
+    };
+
+    if (!this.coop.active && res.victory && res.mode === 'story' && stageObj.postDialogue?.length) {
+      this.playDialogue(stageObj.postDialogue, showSummary);
+    } else {
+      showSummary();
+    }
+  }
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  window.__RPG_APP__ = new AppController();
+});
