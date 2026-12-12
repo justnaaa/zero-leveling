@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0a18" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>PERINGKAT NOL: Eclipse Breach — Pixel Action RPG</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- IN-GAME HUD -->
+    <div id="hud" class="hidden">
+      <div class="hud-top-stack">
+        <div class="hud-top">
+          <div class="hero-card-mini">
+            <img id="hudPortrait" src="./assets/portraits/raka.png" alt="Hero" />
+            <div class="hero-bars">
+              <div class="hero-title-row">
+                <span id="hudHeroName">RAKA</span>
+                <span id="hudLevelBadge" class="lv-badge">LV. 0</span>
+              </div>
+              <div class="bar-wrap hp-wrap">
+                <div id="hudHpFill" class="bar-fill hp-fill"></div>
+                <span id="hudHpText" class="bar-label">130 / 130</span>
+              </div>
+              <div class="bar-wrap xp-wrap">
+                <div id="hudXpFill" class="bar-fill xp-fill"></div>
+                <span id="hudXpText" class="bar-label">XP 0 / 45</span>
+              </div>
+              <div class="bar-wrap fever-wrap">
+                <div id="hudFeverFill" class="bar-fill fever-fill"></div>
+                <span id="hudFeverText" class="bar-label">OVERDRIVE 0%</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="hud-center-info">
+            <div id="hudStageTitle" class="stage-pill">S1 • CH.1 • BREACH</div>
+            <div id="hudObjective" class="objective-text">Pilih gerbang penguat &amp; tembus dungeon!</div>
+          </div>
+
+          <div class="hud-right-actions">
+            <button id="btnAutoUpg" class="auto-upg-toggle" title="Otomatis pilih skill saat naik level">AUTO: OFF</button>
+            <div class="resource-box" title="Soul Shards">
+              <span class="shard-icon">◆</span>
+              <span id="hudShards">0</span>
+            </div>
+            <button id="btnSound" class="icon-btn" aria-label="Suara">🔊</button>
+            <button id="btnPause" class="icon-btn" aria-label="Pause">⏸</button>
+          </div>
+        </div>
+
+        <div id="hudComboBadge" class="combo-badge hidden">COMBO x5</div>
+
+        <!-- BOSS BAR -->
+        <div id="bossHud" class="boss-hud hidden">
+          <div class="boss-header">
+            <img id="bossPortrait" src="./assets/portraits/fenrir.png" alt="Boss" />
+            <div class="boss-meta">
+              <span id="bossName">OBSIDIAN HOUND</span>
+              <div class="bar-wrap boss-bar-wrap">
+                <div id="bossHpFill" class="bar-fill boss-fill"></div>
+                <span id="bossHpText" class="bar-label">650 / 650</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- NON-BLOCKING QUICK LEVEL-UP BAR (NEVER PAUSES OR BLOCKS GAMEPLAY!) -->
+        <div id="coopUpgradeBar" class="coop-upgrade-bar hidden">
+          <div class="coop-upg-header">
+            <span id="quickUpgLabel" class="coop-upg-label">⚡ LEVEL UP! Pilih cepat (1/2/3):</span>
+            <span id="quickUpgTimer" class="coop-upg-timer">8s</span>
+          </div>
+          <div id="coopUpgradeBtns" class="coop-upg-btns"></div>
+        </div>
+
+        <!-- ACTIVE BUFFS STRIP -->
+        <div id="hudBuffStrip" class="buff-strip"></div>
+      </div>
+
+      <!-- MOBILE / TOUCH CONTROLS -->
+      <div id="touchControls" class="touch-layer">
+        <div id="joystickZone" class="joystick-zone">
+          <div id="joystickBase" class="joystick-base">
+            <div id="joystickKnob" class="joystick-knob"></div>
+          </div>
+        </div>
+
+        <div class="action-cluster">
+          <button id="btnUlti" class="act-btn btn-ulti" data-action="ulti">
+            <span class="act-icon" id="iconUlti">🐺</span>
+            <span class="act-name" id="labelUlti">ULTI</span>
+            <span class="key-hint">Q</span>
+            <div class="cd-overlay hidden" id="cdUlti">0</div>
+          </button>
+          <button id="btnSkill" class="act-btn btn-skill" data-action="skill">
+            <span class="act-icon" id="iconSkill">⚡</span>
+            <span class="act-name" id="labelSkill">SKILL</span>
+            <span class="key-hint">E</span>
+            <div class="cd-overlay hidden" id="cdSkill">0</div>
+          </button>
+          <button id="btnDash" class="act-btn btn-dash" data-action="dash">
+            <span class="act-icon">💨</span>
+            <span class="act-name">DASH</span>
+            <span class="key-hint">SHIFT</span>
+            <div class="cd-overlay hidden" id="cdDash">0</div>
+          </button>
+          <button id="btnAttack" class="act-btn btn-attack" data-action="attack">
+            <span class="act-icon" id="iconAttack">🗡️</span>
+            <span class="act-name">SERANG</span>
+            <span class="key-hint">SPACE</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MAIN MENU -->
+    <div id="menuScreen" class="overlay-screen">
+      <div class="menu-panel pixel-box">
+        <div class="brand-header">
+          <div class="eclipse-emblem">◐</div>
+          <div>
+            <div class="subtitle-eyebrow">16-BIT DARK FANTASY ACTION RPG • SOLO &amp; CO-OP</div>
+            <h1 class="game-title">PERINGKAT NOL</h1>
+            <div class="game-subtitle">5 SEASON STORY • ZOMBIE DUNGEON • MABAR P2P</div>
+          </div>
+        </div>
+
+        <div class="mode-tabs">
+          <button id="tabStory" class="tab-btn active">📖 STORY (5S)</button>
+          <button id="tabFree" class="tab-btn">⚔️ FREE PLAY</button>
+          <button id="tabCoop" class="tab-btn">🤝 MABAR CO-OP</button>
+          <button id="tabShop" class="tab-btn">◆ BENGKEL JIWA</button>
+        </div>
+
+        <!-- STORY PANEL (5 SEASONS x 10 CHAPTERS = 50 CHAPTERS) -->
+        <div id="panelStory" class="tab-content">
+          <div id="seasonTabs" class="season-tabs"></div>
+          <div id="seasonBanner" class="season-banner"></div>
+          <div id="storyHeroBar" class="story-hero-bar"></div>
+          <div id="storyStageList" class="stage-grid"></div>
+        </div>
+
+        <!-- FREE PLAY PANEL -->
+        <div id="panelFree" class="tab-content hidden">
+          <p class="mode-desc">
+            <strong>Semua 4 karakter langsung terbuka!</strong> Pilih pemburu favoritmu, tembus <em>Breach Gate</em>, dan hadapi gelombang zombie tanpa batas.
+          </p>
+          <div id="freeHeroGrid" class="hero-grid"></div>
+          <div class="free-launch-row">
+            <div class="arena-select-wrap">
+              <label for="freeArenaSelect">Pilih Arena Biome:</label>
+              <select id="freeArenaSelect" class="pixel-select">
+                <option value="0">Season 1: Ruang Bos Obsidian</option>
+                <option value="10">Season 2: Labirin Cermin</option>
+                <option value="20">Season 3: Rawa Makam Naga</option>
+                <option value="30">Season 4: Medan Perang Abadi</option>
+                <option value="40">Season 5: Ruang Takhta Gerhana</option>
+              </select>
+            </div>
+            <button id="btnStartFree" class="primary-btn">MULAI FREE PLAY ▶</button>
+          </div>
+        </div>
+
+        <!-- CO-OP MULTIPLAYER PANEL (OPTION A P2P WEBRTC) -->
+        <div id="panelCoop" class="tab-content hidden">
+          <p class="mode-desc">
+            <strong>Mabar 2–4 Pemain Gratis (WebRTC P2P)!</strong> Buat Room &amp; bagikan Kode/Link ke teman, lalu mainkan <em>Story Chapter</em> atau <em>Endless Zombie</em> bersama (bisa saling <strong>Revive</strong>!).
+          </p>
+
+          <div class="coop-profile-row">
+            <div class="coop-field">
+              <label for="coopNameInput">Nickname:</label>
+              <input id="coopNameInput" class="pixel-input" type="text" maxlength="12" value="Pemburu" placeholder="Nama kamu" />
+            </div>
+            <div class="coop-field">
+              <label for="coopHeroSelect">Karakter Mabar:</label>
+              <select id="coopHeroSelect" class="pixel-select">
+                <option value="raka">RAKA (Assassin &amp; Fenrir)</option>
+                <option value="mina">MINA (Pemanah Jarak Jauh)</option>
+                <option value="kael">KAEL (Pedang Bara Area)</option>
+                <option value="garan">GARAN (Tank Tombak &amp; Heal Tim)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="coopConnectControls" class="coop-connect-grid">
+            <div class="coop-card">
+              <h4>1. Buat Room Baru (Host)</h4>
+              <p>Kamu menjadi pemimpin sesi &amp; memilih Chapter/Arena.</p>
+              <button id="btnCreateRoom" class="primary-btn" style="width:100%">BUAT ROOM CO-OP +</button>
+            </div>
+            <div class="coop-card">
+              <h4>2. Gabung Room Teman</h4>
+              <p>Masukkan 5 huruf Kode Room dari temanmu:</p>
+              <div class="join-row">
+                <input id="coopCodeInput" class="pixel-input code-input" type="text" maxlength="8" placeholder="KODE" />
+                <button id="btnJoinRoom" class="secondary-btn">GABUNG</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- ACTIVE ROOM LOBBY -->
+          <div id="coopLobbyBox" class="coop-lobby-box hidden">
+            <div class="lobby-top-bar">
+              <div>
+                <span class="lobby-label">KODE ROOM:</span>
+                <strong id="lobbyRoomCode" class="room-code-badge">-----</strong>
+              </div>
+              <div class="lobby-top-btns">
+                <button id="btnCopyInvite" class="secondary-btn" style="padding:6px 10px;font-size:11px;">📋 Salin Link Invite</button>
+                <button id="btnLeaveRoom" class="danger-btn-sm">Keluar Room</button>
+              </div>
+            </div>
+            <div id="coopStatusText" class="coop-status-text">Menyiapkan Room...</div>
+            <div id="coopRosterGrid" class="roster-grid"></div>
+
+            <div id="coopHostControls" class="free-launch-row">
+              <div class="arena-select-wrap">
+                <label for="coopModeSelect">Mode Mabar:</label>
+                <select id="coopModeSelect" class="pixel-select"></select>
+              </div>
+              <button id="btnStartCoopMatch" class="primary-btn">MULAI MABAR ▶</button>
+            </div>
+            <div id="coopClientWaitMsg" class="mode-desc hidden" style="text-align:center;color:#fde047;">
+              Menunggu Host memulai pertandingan... Kamu bebas mengganti karakter di atas!
+            </div>
+          </div>
+        </div>
+
+        <!-- SOUL SHOP PANEL -->
+        <div id="panelShop" class="tab-content hidden">
+          <div class="shop-header-row">
+            <span>Soul Shards Milikmu: <strong id="shopShardCount" class="shard-highlight">◆ 0</strong></span>
+            <button id="btnResetSave" class="danger-btn-sm">Reset Data</button>
+          </div>
+          <p class="mode-desc">Upgrade permanen berlaku di seluruh 5 Season Story Mode, Free Play, &amp; Mabar Co-op.</p>
+          <div id="shopGrid" class="shop-grid"></div>
+        </div>
+
+        <div class="controls-footer">
+          <span>📱 Mobile: Analog Kiri + Tombol Serang/Skill Kanan</span>
+          <span>💻 PC: WASD/Panah + Spasi/Klik (Serang) + Shift (Dash) + E/Q (Skill)</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- STORY DIALOGUE CUTSCENE MODAL -->
+    <div id="dialogueModal" class="overlay-screen hidden">
+      <div class="dialogue-box pixel-box">
+        <div class="dialogue-top">
+          <img id="dlgPortrait" src="./assets/portraits/raka.png" alt="Speaker" />
+          <div class="dialogue-body">
+            <div class="dlg-header-row">
+              <span id="dlgSpeaker" class="dlg-speaker">RAKA</span>
+              <button id="btnSkipDlg" class="ghost-btn-sm">Lewati ⏭</button>
+            </div>
+            <p id="dlgText" class="dlg-text">...</p>
+          </div>
+        </div>
+        <div class="dialogue-actions">
+          <button id="btnNextDlg" class="primary-btn">LANJUT ▶</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- SOLO LEVEL UP UPGRADE MODAL -->
+    <div id="levelUpModal" class="overlay-screen hidden">
+      <div class="levelup-box pixel-box">
+        <div class="lvup-header">
+          <span class="lvup-tag">◐ SISTEM ECLIPSE • LEVEL UP!</span>
+          <h2 id="lvupTitle">NAIK KE LEVEL 1</h2>
+          <p>Pilih 1 Berkah Gerhana untuk memperkuat karaktermu:</p>
+        </div>
+        <div id="upgradeCards" class="upgrade-grid"></div>
+      </div>
+    </div>
+
+    <!-- PAUSE / RESULT MODAL -->
+    <div id="resultModal" class="overlay-screen hidden">
+      <div class="result-box pixel-box">
+        <div id="resultBadge" class="result-badge">CHAPTER CLEAR!</div>
+        <h2 id="resultTitle">KEMENANGAN</h2>
+        <p id="resultDesc" class="result-desc"></p>
+        <div id="resultStats" class="result-stats"></div>
+        <div class="result-buttons">
+          <button id="btnResume" class="primary-btn hidden">LANJUTKAN ▶</button>
+          <button id="btnNextStage" class="primary-btn hidden">CHAPTER BERIKUTNYA ▶</button>
+          <button id="btnRetry" class="secondary-btn">ULANGI ↻</button>
+          <button id="btnBackMenu" class="ghost-btn">MENU UTAMA</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
