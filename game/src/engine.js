@@ -269,9 +269,8 @@ export class GameEngine {
       for (const rid of this.equippedRelics) {
         const relic = RELICS.find((r) => r.id === rid);
         if (!relic) continue;
-        for (const p of this.players) {
-          relic.applyStart(p, this);
-        }
+        // Pusaka hanya berlaku untuk pemilik (pemain lokal/host), bukan semua pemain Co-op
+        relic.applyStart(this.player, this);
         this.appliedBuffLabels.push(`${relic.icon} ${relic.name}`);
       }
     }
@@ -605,7 +604,7 @@ export class GameEngine {
   }
 
   _floorDiffMult() {
-    return this.mode === 'free' ? (1 + (this.dungeonFloor - 1) * 0.32) : 1.0;
+    return this.mode === 'free' ? Math.min(3.0, 1 + (this.dungeonFloor - 1) * 0.32) : 1.0;
   }
 
   // ================= MULTI-ROOM DUNGEON WALKABILITY & ROOM TRIGGERS =================
@@ -1823,7 +1822,10 @@ export class GameEngine {
         if (p.downed) continue;
         if (Math.abs(p.x - row.cx) <= 92 && Math.abs(p.y - row.y) <= 22) {
           row.triggered = true;
-          const chosen = p.x < row.cx ? row.left : row.right;
+          // Dekat tengah -> otomatis ambil sisi terbaik (hindari debuff tak sengaja)
+          const chosen = Math.abs(p.x - row.cx) < 14
+            ? (row.left.val >= row.right.val ? row.left : row.right)
+            : (p.x < row.cx ? row.left : row.right);
           this._applyGateEffect(chosen);
           break;
         }
@@ -3796,8 +3798,8 @@ export class GameEngine {
     const isCompact = this.width < 600;
     const mapW = isCompact ? 88 : 112;
     const mapH = isCompact ? 76 : 96;
-    const mx = 12;
-    const my = Math.max(118, this.height - 194 - mapH);
+    const mx = this.width - mapW - 10;
+    const my = clamp(this.height * 0.3, 150, Math.max(150, this.height - 215 - mapH));
 
     // Compute world bounding box of dungeon
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
