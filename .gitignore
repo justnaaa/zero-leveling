@@ -1,0 +1,15 @@
+# Exclude video folder and heavy rendered video files
+video/
+*.mp4
+*.mov
+*.avi
+*.mkv
+
+# Node / environment
+node_modules/
+.env
+.env.*
+.vercel/
+*.log
+.DS_Store
+Thumbs.db
