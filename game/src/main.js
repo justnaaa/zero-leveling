@@ -127,6 +127,7 @@ class AppController {
     this._bindUiEvents();
     this.renderMenu();
     this._checkDeepLinkRoom();
+    this._runBootLoading();
   }
 
   _cacheDom() {
@@ -178,6 +179,12 @@ class AppController {
       rotateOverlay: document.getElementById('rotateOverlay'),
       btnLockLandscape: document.getElementById('btnLockLandscape'),
       btnDismissRotate: document.getElementById('btnDismissRotate'),
+      loadingScreen: document.getElementById('loadingScreen'),
+      loadingTitle: document.getElementById('loadingTitle'),
+      loadingFill: document.getElementById('loadingFill'),
+      loadingPct: document.getElementById('loadingPct'),
+      loadingStatus: document.getElementById('loadingStatus'),
+      loadingTip: document.getElementById('loadingTip'),
 
       shopShardCount: document.getElementById('shopShardCount'),
       shopGrid: document.getElementById('shopGrid'),
@@ -814,6 +821,82 @@ class AppController {
     });
   }
 
+  _runBootLoading() {
+    const scr = this.el.loadingScreen;
+    if (!scr) return;
+    const tips = [
+      '💡 Tip: Tembak gerbang merah di koridor agar berubah jadi buff hijau!',
+      '💡 Tip: Injak lingkaran ungu (◐) dari Jenderal Elite untuk Ekstrak Bayangan!',
+      '💡 Tip: Kalahkan Bos Season untuk mendapatkan Pusaka Permanen!',
+      '💡 Tip: Di mode Co-op, dekati rekan yang tumbang untuk me-Revive!',
+    ];
+    this.el.loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
+
+    const urls = [...new Set(Object.values(HEROES).map((h) => h.portrait))];
+    let loaded = 0;
+    const setProg = (pct, msg) => {
+      const p = Math.min(100, Math.max(0, Math.round(pct)));
+      this.el.loadingFill.style.width = `${p}%`;
+      this.el.loadingPct.textContent = `${p}%`;
+      if (msg) this.el.loadingStatus.textContent = msg;
+    };
+
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      setProg(100, 'Sistem Eclipse Siap!');
+      setTimeout(() => {
+        scr.classList.add('fade-out');
+        setTimeout(() => {
+          scr.classList.add('hidden');
+          scr.classList.remove('fade-out');
+        }, 280);
+      }, 150);
+    };
+
+    setProg(18, 'Memuat potret & sprite 16-bit...');
+    urls.forEach((src) => {
+      const img = new Image();
+      const step = () => {
+        loaded++;
+        setProg(18 + (loaded / urls.length) * 78, `Memuat aset (${loaded}/${urls.length})...`);
+        if (loaded >= urls.length) done();
+      };
+      img.onload = step;
+      img.onerror = step;
+      img.src = src;
+    });
+    setTimeout(done, 1100);
+  }
+
+  _showDungeonTransition(stageLabel) {
+    const scr = this.el.loadingScreen;
+    if (!scr) return;
+    const tips = [
+      '💡 Tip: Cek Ruang Pusaka di samping sebelum melawan Bos!',
+      '💡 Tip: Gunakan tombol 🧲 Tarik Tim jika rekan Co-op tertinggal!',
+      '💡 Tip: Level 3 upgrade mengaktifkan Evolusi Senjata!',
+    ];
+    this.el.loadingTitle.textContent = stageLabel;
+    this.el.loadingStatus.textContent = 'Memasuki Labirin Dungeon...';
+    this.el.loadingTip.textContent = tips[Math.floor(Math.random() * tips.length)];
+    this.el.loadingFill.style.width = '30%';
+    this.el.loadingPct.textContent = '30%';
+    scr.classList.remove('hidden', 'fade-out');
+    requestAnimationFrame(() => {
+      this.el.loadingFill.style.width = '100%';
+      this.el.loadingPct.textContent = '100%';
+    });
+    setTimeout(() => {
+      scr.classList.add('fade-out');
+      setTimeout(() => {
+        scr.classList.add('hidden');
+        scr.classList.remove('fade-out');
+      }, 240);
+    }, 340);
+  }
+
   launchGame(cfg) {
     this.sound.unlock();
     this.sound.startBgm();
@@ -839,6 +922,8 @@ class AppController {
     this.el.hud.classList.remove('hidden');
     this._dismissRotateForRun = false;
     this._tryLandscapeLock().finally(() => this._syncRotateOverlay());
+    const stInfo = STAGES[cfg.stageIndex] || STAGES[0];
+    this._showDungeonTransition(cfg.mode === 'free' ? `LABIRIN ${stInfo.num.split('•')[0].trim()}` : `${stInfo.num}: ${stInfo.name}`);
 
     this.engine.startRun({
       mode: cfg.mode,
