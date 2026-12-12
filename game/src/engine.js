@@ -116,7 +116,7 @@ export class GameEngine {
     this.ctx.imageSmoothingEnabled = false;
 
     const shortSide = Math.min(this.width, this.height);
-    this.camera.zoom = clamp(shortSide / 430, 0.82, 1.38);
+    this.camera.zoom = clamp(shortSide / 460, 0.78, 1.35);
   }
 
   _createHeroEntity(id, name, heroId, shopLevels, startLevel, offsetIndex = 0) {
@@ -1929,8 +1929,9 @@ export class GameEngine {
         if (p.downed) continue;
         if (Math.abs(p.x - row.cx) <= 92 && Math.abs(p.y - row.y) <= 22) {
           row.triggered = true;
-          // Dekat tengah -> otomatis ambil sisi terbaik (hindari debuff tak sengaja)
-          const chosen = Math.abs(p.x - row.cx) < 14
+          // Jalur tengah/spawn Co-op (|x - cx| <= 34): otomatis pilih sisi bernilai lebih tinggi
+          // agar rekan Co-op yang berjalan lurus tidak sengaja terkena debuff.
+          const chosen = Math.abs(p.x - row.cx) <= 34
             ? (row.left.val >= row.right.val ? row.left : row.right)
             : (p.x < row.cx ? row.left : row.right);
           this._applyGateEffect(chosen);
@@ -3952,11 +3953,14 @@ export class GameEngine {
 
   _drawMinimap(ctx) {
     if (!this.rooms.length || !this.player) return;
-    const isCompact = this.width < 600;
-    const mapW = isCompact ? 88 : 112;
-    const mapH = isCompact ? 76 : 96;
+    const isCompact = this.width < 600 || this.height < 520;
+    const isLandscapeShort = this.height < 520 && this.width > this.height;
+    const mapW = isLandscapeShort ? 78 : isCompact ? 88 : 112;
+    const mapH = isLandscapeShort ? 64 : isCompact ? 76 : 96;
     const mx = this.width - mapW - 10;
-    const my = clamp(this.height * 0.3, 150, Math.max(150, this.height - 215 - mapH));
+    const my = isLandscapeShort
+      ? 54
+      : clamp(this.height * 0.3, 150, Math.max(150, this.height - 215 - mapH));
 
     // Compute world bounding box of dungeon
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
@@ -4039,7 +4043,7 @@ export class GameEngine {
 
       const ang = Math.atan2(sy - cy, sx - cx);
       const px = clamp(cx + Math.cos(ang) * (this.width * 0.42), 34, this.width - 34);
-      const py = clamp(cy + Math.sin(ang) * (this.height * 0.34), 120, this.height - 170);
+      const py = clamp(cy + Math.sin(ang) * (this.height * 0.34), 68, Math.max(88, this.height - 140));
       const dMeters = Math.round(dist(this.player.x, this.player.y, p.x, p.y) / 16);
 
       ctx.save();

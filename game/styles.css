@@ -1304,3 +1304,35 @@ img {
 .coop-qbtn:active { transform:scale(0.93); border-color:#fde047; }
 .coop-client-wait { text-align:center; background:rgba(10,8,22,0.75); padding:10px; border:1px solid #334155; }
 .ready-on { border-color:#4ade80 !important; background:#14532d !important; color:#dcfce7 !important; }
+@media (max-height: 520px) and (orientation: landscape) {
+  #hud { padding: 4px 10px 6px; }
+  .hud-top { flex-wrap: nowrap; align-items: center; gap: 6px; }
+  .hero-card-mini { min-width: 170px; max-width: 210px; padding: 3px 6px; gap: 6px; }
+  .hero-card-mini img { width: 32px; height: 32px; }
+  .hero-title-row { font-size: 11px; }
+  .bar-wrap { height: 10px; }
+  .fever-wrap { height: 8px; }
+  .bar-label { font-size: 8px; }
+  .hud-center-info { order: 0; max-width: 42vw; }
+  .stage-pill { font-size: 10px; padding: 2px 7px; white-space: nowrap; }
+  .objective-text { font-size: 9px; padding: 1px 6px; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hud-right-actions .icon-btn { width: 28px; height: 28px; font-size: 13px; }
+  .resource-box { padding: 3px 6px; font-size: 11px; }
+  .auto-upg-toggle { font-size: 8px; padding: 3px 4px; max-width: 48px; }
+  .boss-hud { width: min(360px, 52vw); padding: 4px 8px; margin-top: 2px; }
+  .boss-header img { width: 30px; height: 30px; }
+  .touch-layer { height: 136px; }
+  .joystick-zone { width: 32vw; max-width: 180px; height: 132px; }
+  .joystick-base { width: 92px; height: 92px; }
+  .joystick-knob { width: 40px; height: 40px; }
+  .action-cluster { width: 170px; height: 136px; }
+  .btn-attack { width: 68px; height: 68px; right: 6px; bottom: 4px; }
+  .btn-attack .act-icon { font-size: 21px; }
+  .btn-dash { width: 48px; height: 48px; right: 84px; bottom: 4px; }
+  .btn-skill { width: 50px; height: 50px; right: 76px; bottom: 60px; }
+  .btn-ulti { width: 52px; height: 52px; right: 12px; bottom: 80px; }
+  .act-icon { font-size: 16px; }
+  .act-name { font-size: 7.5px; }
+  .key-hint { display: none; }
+  .menu-panel { padding: 12px; gap: 10px; }
+}

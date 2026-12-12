@@ -175,6 +175,9 @@ class AppController {
       btnCoopHelp: document.getElementById('btnCoopHelp'),
       btnCoopEmote: document.getElementById('btnCoopEmote'),
       btnCoopRally: document.getElementById('btnCoopRally'),
+      rotateOverlay: document.getElementById('rotateOverlay'),
+      btnLockLandscape: document.getElementById('btnLockLandscape'),
+      btnDismissRotate: document.getElementById('btnDismissRotate'),
 
       shopShardCount: document.getElementById('shopShardCount'),
       shopGrid: document.getElementById('shopGrid'),
@@ -301,6 +304,17 @@ class AppController {
     this.el.btnCoopEmote.addEventListener('click', () => this.coop.sendCoopSignal({ kind: 'emote', text: '⚡ GAS!' }));
     this.el.btnCoopRally.addEventListener('click', () => this.coop.sendCoopSignal({ kind: 'rally' }));
 
+    this.el.btnLockLandscape.addEventListener('click', async () => {
+      await this._tryLandscapeLock();
+      this._syncRotateOverlay();
+    });
+    this.el.btnDismissRotate.addEventListener('click', () => {
+      this._dismissRotateForRun = true;
+      this.el.rotateOverlay.classList.add('hidden');
+    });
+    window.addEventListener('resize', () => this._syncRotateOverlay());
+    window.addEventListener('orientationchange', () => setTimeout(() => this._syncRotateOverlay(), 120));
+
     this.el.btnCreateRoom.addEventListener('click', async () => {
       const name = this.el.coopNameInput.value.trim() || 'Host';
       const heroId = this.el.coopHeroSelect.value || 'raka';
@@ -324,6 +338,10 @@ class AppController {
 
     this.el.btnLeaveRoom.addEventListener('click', () => {
       this.coop.leaveRoom();
+      if (this.el.btnCoopReady) {
+        this.el.btnCoopReady.textContent = '⏳ KLIK SIAP MABAR';
+        this.el.btnCoopReady.classList.remove('ready-on');
+      }
       this._updateCoopViewState();
     });
 
@@ -451,6 +469,41 @@ class AppController {
     } catch (_) {}
   }
 
+  _isMobileTouchDevice() {
+    return window.matchMedia?.('(pointer: coarse)').matches || Math.min(window.screen?.width || 999, window.screen?.height || 999) <= 640;
+  }
+
+  async _tryLandscapeLock() {
+    if (!this._isMobileTouchDevice()) return;
+    try {
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch (_) {}
+    try {
+      if (screen.orientation && screen.orientation.lock) {
+        await screen.orientation.lock('landscape');
+      }
+    } catch (_) {}
+  }
+
+  _exitLandscapeLock() {
+    try { screen.orientation?.unlock?.(); } catch (_) {}
+    try {
+      if (document.fullscreenElement && document.exitFullscreen) {
+        document.exitFullscreen().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  _syncRotateOverlay() {
+    if (!this.el?.rotateOverlay) return;
+    const inGame = !this.el.hud.classList.contains('hidden') && this.engine.running;
+    const isPortrait = window.innerHeight > window.innerWidth;
+    const show = inGame && this._isMobileTouchDevice() && isPortrait && !this._dismissRotateForRun;
+    this.el.rotateOverlay.classList.toggle('hidden', !show);
+  }
+
   backToMenu(tab = 'story') {
     this.engine.stop();
     this.sound.stopBgm();
@@ -459,6 +512,9 @@ class AppController {
     this.el.coopUpgradeBar.classList.add('hidden');
     this.el.dialogueModal.classList.add('hidden');
     this.el.hud.classList.add('hidden');
+    this.el.rotateOverlay.classList.add('hidden');
+    this._dismissRotateForRun = false;
+    this._exitLandscapeLock();
     this.el.menuScreen.classList.remove('hidden');
     this.switchTab(tab);
   }
@@ -781,6 +837,8 @@ class AppController {
     this.el.coopPartyHud?.classList.toggle('hidden', !cfg.coop);
     this.el.btnCoopRally?.classList.toggle('hidden', !(cfg.coop && cfg.coop.isHost));
     this.el.hud.classList.remove('hidden');
+    this._dismissRotateForRun = false;
+    this._tryLandscapeLock().finally(() => this._syncRotateOverlay());
 
     this.engine.startRun({
       mode: cfg.mode,
@@ -960,7 +1018,7 @@ class AppController {
       <div>Karakter: <strong>${p.cfg.name} (LV.${p.level})</strong></div>
       <div>Zombie Terbasmi: <strong>${this.engine.kills}</strong></div>
       <div>ATK Mult: <strong>${Math.round(p.atkMult * 100)}%</strong></div>
-      <div>Soul Shards: <strong>+${this.engine.shardsEarned}</strong></div>
+      <div>Soul Shards: <strong>+${p.shards}</strong></div>
     `;
     this.el.btnResume.classList.remove('hidden');
     this.el.btnNextStage.classList.add('hidden');

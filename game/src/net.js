@@ -414,6 +414,8 @@ export class CoopSession {
     if (this.active && this.isHost) {
       const me = this.roster.find((r) => r.id === this.selfId);
       if (me) { me.relics = this.selfLoadout.relics; me.owned = this.selfLoadout.owned; }
+    } else if (this.active && !this.isHost) {
+      this.transport.sendToHost('ping', { name: this.selfName, heroId: this.selfHero, ready: this.selfReady, ...this.selfLoadout });
     }
   }
 
