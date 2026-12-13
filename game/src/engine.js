@@ -193,6 +193,7 @@ export class GameEngine {
       fever: 0,
       overdriveTimer: 0,
       hasteTimer: 0,
+      combatActiveTimer: 0,
 
       attackTimer: 0,
       dashCdTimer: 0,
@@ -1312,19 +1313,53 @@ export class GameEngine {
   }
 
   spawnPermanentWolf(owner = this.player, isAlpha = false) {
-    if (this.allies.length >= 8) this.allies.shift();
+    const myWolves = this.allies.filter((a) => a.owner === owner && a.permanent);
+
+    // Lv.3 Evolution promotes an existing wolf into Alpha Fenrir rather than flooding the arena!
+    if (isAlpha && myWolves.length > 0) {
+      const targetWolf = myWolves.find((w) => !w.isAlpha) || myWolves[0];
+      targetWolf.isAlpha = true;
+      targetWolf.radius = 17;
+      targetWolf.scale = 3.5;
+      targetWolf.speed = 220;
+      targetWolf.dmgFactor = 0.46;
+      targetWolf.maxHp = Math.round(owner.maxHp * 1.15);
+      targetWolf.hp = targetWolf.maxHp;
+      targetWolf.respawnTimer = 0;
+      this.addFloatText(owner.x, owner.y - 30, '🌟 ALPHA FENRIR BEREVOLUSI!', '#fde047', 15);
+      return;
+    }
+
+    // Strict cap: max 2 permanent wolves per hero; extra triggers reinforce existing wolves!
+    if (myWolves.length >= 2) {
+      owner.summonDmgMult += 0.12;
+      for (const w of myWolves) {
+        w.maxHp = Math.round(w.maxHp * 1.15);
+        w.hp = w.maxHp;
+        w.respawnTimer = 0;
+      }
+      this.addFloatText(owner.x, owner.y - 30, '🐺 KEKUATAN FENRIR +12%!', '#c084fc', 14);
+      return;
+    }
+
+    const maxHp = Math.round(owner.maxHp * (isAlpha ? 1.15 : 0.75));
     this.allies.push({
       owner,
       kind: 'fenrir',
       sprite: 'fenrir',
       isAlpha,
+      isHeavy: false,
       x: owner.x + (Math.random() - 0.5) * 44,
       y: owner.y + (Math.random() - 0.5) * 44,
-      radius: isAlpha ? 18 : 14,
-      scale: isAlpha ? 3.7 : 2.7,
-      speed: isAlpha ? 275 : 245,
-      dmgFactor: isAlpha ? 1.35 : 0.75,
-      atkTimer: 0,
+      radius: isAlpha ? 17 : 14,
+      scale: isAlpha ? 3.5 : 2.7,
+      speed: isAlpha ? 220 : 198,
+      dmgFactor: isAlpha ? 0.46 : 0.28,
+      maxHp,
+      hp: maxHp,
+      respawnTimer: 0,
+      hurtCd: 0,
+      atkTimer: 0.3,
       permanent: true,
       life: 999999,
       flipX: false,
@@ -1334,24 +1369,32 @@ export class GameEngine {
   }
 
   _spawnExtractedShadow(owner, shadowSprite, isHeavy = false) {
-    if (this.allies.length >= 8) {
-      const idx = this.allies.findIndex((a) => !a.isAlpha);
+    // Cap temporary shadows per hero at 2 so summons support rather than solo-carry
+    const myTemps = this.allies.filter((a) => a.owner === owner && !a.permanent);
+    if (myTemps.length >= 2) {
+      const idx = this.allies.indexOf(myTemps[0]);
       if (idx >= 0) this.allies.splice(idx, 1);
     }
+    const maxHp = Math.round(owner.maxHp * (isHeavy ? 0.85 : 0.6));
     this.allies.push({
       owner,
       kind: 'extracted_shadow',
       sprite: shadowSprite,
       isAlpha: false,
+      isHeavy,
       x: owner.x + (Math.random() - 0.5) * 34,
       y: owner.y + (Math.random() - 0.5) * 34,
-      radius: isHeavy ? 18 : 14,
-      scale: isHeavy ? 3.3 : 2.8,
-      speed: isHeavy ? 195 : 240,
-      dmgFactor: isHeavy ? 1.2 : 0.85,
-      atkTimer: 0,
+      radius: isHeavy ? 17 : 14,
+      scale: isHeavy ? 3.2 : 2.75,
+      speed: isHeavy ? 172 : 198,
+      dmgFactor: isHeavy ? 0.44 : 0.32,
+      maxHp,
+      hp: maxHp,
+      respawnTimer: 0,
+      hurtCd: 0,
+      atkTimer: 0.35,
       permanent: false,
-      life: 34,
+      life: 14,
       flipX: false,
       animTime: 0,
     });
@@ -1650,7 +1693,16 @@ export class GameEngine {
     this.cb.onBossUpdate(bossNow);
 
     this.allies = (snap.allies || []).map((sa) => ({
-      sprite: sa.s, x: sa.x, y: sa.y, scale: sa.sc, flipX: sa.fx, isAlpha: sa.al, animTime: this.time,
+      sprite: sa.s,
+      x: sa.x,
+      y: sa.y,
+      scale: sa.sc,
+      flipX: sa.fx,
+      isAlpha: sa.al,
+      respawnTimer: sa.rp ? 1 : 0,
+      hp: sa.hp ?? 1,
+      maxHp: sa.mhp ?? 1,
+      animTime: this.time,
     }));
     this.projectiles = (snap.proj || []).map((pr) => ({
       x: pr.x, y: pr.y, radius: pr.r, color: pr.c,
@@ -1746,7 +1798,15 @@ export class GameEngine {
         hf: e.hurtFlash > 0,
       })),
       allies: this.allies.map((a) => ({
-        s: a.sprite, x: Math.round(a.x), y: Math.round(a.y), sc: a.scale, fx: a.flipX, al: a.isAlpha,
+        s: a.sprite,
+        x: Math.round(a.x),
+        y: Math.round(a.y),
+        sc: a.scale,
+        fx: a.flipX,
+        al: a.isAlpha,
+        rp: (a.respawnTimer || 0) > 0 ? 1 : undefined,
+        hp: Math.round(a.hp ?? 1),
+        mhp: Math.round(a.maxHp ?? 1),
       })),
       proj: this.projectiles.slice(0, 35).map((pr) => ({
         x: Math.round(pr.x), y: Math.round(pr.y), r: pr.radius, c: pr.color,
@@ -2055,6 +2115,7 @@ export class GameEngine {
     if (p.ultiCdTimer > 0) p.ultiCdTimer -= dt;
     if (p.overdriveTimer > 0) p.overdriveTimer -= dt;
     if (p.hasteTimer > 0) p.hasteTimer -= dt;
+    if (p.combatActiveTimer > 0) p.combatActiveTimer -= dt;
     if (p.comboWindow > 0) {
       p.comboWindow -= dt;
       if (p.comboWindow <= 0) p.comboStep = 0;
@@ -2275,6 +2336,7 @@ export class GameEngine {
   }
 
   _performPrimaryAttack(p) {
+    p.combatActiveTimer = 1.85;
     const odAspd = (p.overdriveTimer > 0 ? 1.6 : 1.0) * (p.hasteTimer > 0 ? 1.25 : 1.0);
     const interval = p.cfg.attackInterval / Math.max(0.4, p.atkSpeedMult * odAspd);
     p.attackTimer = interval;
@@ -2503,6 +2565,7 @@ export class GameEngine {
   }
 
   _castHeroSkill(p) {
+    p.combatActiveTimer = 2.2;
     p.skillCdTimer = p.cfg.skillCd * (1 - p.cdr);
     this.sound.playSkill();
     const id = p.cfg.id;
@@ -2644,33 +2707,56 @@ export class GameEngine {
   }
 
   _castHeroUlti(p) {
+    p.combatActiveTimer = 2.6;
     p.ultiCdTimer = p.cfg.ultiCd * (1 - p.cdr);
     this.sound.playUlti();
     this.shake = 9;
     const id = p.cfg.id;
 
     if (id === 'raka') {
+      // Active Shadow Nova burst around Raka + 2 tactical mortal shadows (11s)
+      const novaRoll = this._calcHeroDamage(p, 2.15);
+      this.slashes.push({
+        x: p.x, y: p.y, angle: 0, arcHalf: Math.PI, radius: 160,
+        color: '#c084fc', life: 0.3, maxLife: 0.3,
+      });
+      for (const e of this.enemies) {
+        if (e.hp > 0 && dist(p.x, p.y, e.x, e.y) <= 160 + e.radius) {
+          const a = Math.atan2(e.y - p.y, e.x - p.x);
+          this._damageEnemy(e, novaRoll.dmg, true, Math.cos(a) * 210, Math.sin(a) * 210, p);
+        }
+      }
       const specs = [
-        { kind: 'fenrir', sprite: 'fenrir', scale: 3.1, spd: 260 },
-        { kind: 'jailer', sprite: 'ally_jailer', scale: 2.7, spd: 215 },
-        { kind: 'jailer', sprite: 'ally_jailer', scale: 2.7, spd: 215 },
+        { kind: 'fenrir', sprite: 'fenrir', scale: 3.0, spd: 205 },
+        { kind: 'jailer', sprite: 'ally_jailer', scale: 2.7, spd: 190 },
       ];
       specs.forEach((s, idx) => {
-        if (this.allies.length >= 8) this.allies.shift();
-        const a = (idx / 3) * Math.PI * 2;
+        const myTemps = this.allies.filter((al) => al.owner === p && !al.permanent);
+        if (myTemps.length >= 2) {
+          const oldIdx = this.allies.indexOf(myTemps[0]);
+          if (oldIdx >= 0) this.allies.splice(oldIdx, 1);
+        }
+        const a = idx * Math.PI;
+        const maxHp = Math.round(p.maxHp * 0.7);
         this.allies.push({
           owner: p,
           kind: s.kind,
           sprite: s.sprite,
+          isAlpha: false,
+          isHeavy: false,
           x: p.x + Math.cos(a) * 45,
           y: p.y + Math.sin(a) * 45,
           radius: 14,
           scale: s.scale,
           speed: s.spd,
-          dmgFactor: 0.8,
-          atkTimer: 0,
+          dmgFactor: 0.36,
+          maxHp,
+          hp: maxHp,
+          respawnTimer: 0,
+          hurtCd: 0,
+          atkTimer: 0.25,
           permanent: false,
-          life: 18,
+          life: 11,
           flipX: false,
           animTime: 0,
         });
@@ -2814,11 +2900,44 @@ export class GameEngine {
     return best || this.player;
   }
 
+  _damageAlly(a, dmg) {
+    if (!a || (a.respawnTimer || 0) > 0) return;
+    a.hp = (a.hp ?? 60) - dmg;
+    if (a.hp <= 0) {
+      this._spawnBurst(a.x, a.y, '#a855f7', 10);
+      if (a.permanent) {
+        a.hp = 0;
+        a.respawnTimer = 9.0;
+        this.addFloatText(a.x, a.y - 24, '🐺 FENRIR PULIH 9d...', '#c084fc', 11);
+      } else {
+        a.life = 0;
+      }
+    }
+  }
+
   _updateAllies(dt) {
     for (let i = this.allies.length - 1; i >= 0; i--) {
       const a = this.allies[i];
       const owner = a.owner || this.player;
       a.animTime += dt;
+      if (a.hurtCd > 0) a.hurtCd -= dt;
+      if (a.atkTimer > 0) a.atkTimer -= dt;
+
+      // Permanent wolf recovering in shadow wisp state (9s cooldown after taking too much damage)
+      if ((a.respawnTimer || 0) > 0) {
+        a.respawnTimer -= dt;
+        const slotAng = this.time * 1.6 + i * 2.1;
+        a.x += (owner.x + Math.cos(slotAng) * 38 - a.x) * Math.min(1, dt * 7);
+        a.y += (owner.y + Math.sin(slotAng) * 38 - a.y) * Math.min(1, dt * 7);
+        if (a.respawnTimer <= 0) {
+          a.respawnTimer = 0;
+          a.hp = a.maxHp || 90;
+          this._spawnBurst(a.x, a.y, '#c084fc', 10);
+          this.addFloatText(a.x, a.y - 24, '🐺 FENRIR PULIH!', '#c084fc', 12);
+        }
+        continue;
+      }
+
       if (!a.permanent) {
         a.life -= dt;
         if (a.life <= 0) {
@@ -2827,44 +2946,83 @@ export class GameEngine {
           continue;
         }
       }
-      if (a.atkTimer > 0) a.atkTimer -= dt;
 
-      let target = null;
-      let bestD = 440;
-      for (const e of this.enemies) {
-        if (e.hp <= 0) continue;
-        const d = dist(a.x, a.y, e.x, e.y);
-        if (d < bestD) { bestD = d; target = e; }
+      // Enemies colliding with shadows deal contact damage so shadows cannot tank infinite hordes!
+      if (this.timeStopTimer <= 0 && (a.hurtCd || 0) <= 0) {
+        for (const e of this.enemies) {
+          if (e.hp > 0 && dist(a.x, a.y, e.x, e.y) <= a.radius + e.radius) {
+            a.hurtCd = 0.75;
+            this._damageAlly(a, Math.max(5, Math.round((e.atk || 14) * 0.6)));
+            break;
+          }
+        }
+        if ((a.respawnTimer || 0) > 0) continue;
+        if (!a.permanent && a.life <= 0) {
+          this._spawnBurst(a.x, a.y, '#a855f7', 8);
+          this.allies.splice(i, 1);
+          continue;
+        }
       }
 
-      if (target) {
+      // Command Link: shadows ONLY hunt aggressively when their master is actively fighting!
+      // When the player stands idle/passive, shadows hold guard beside their master and only do weak defensive nips.
+      const masterFighting = !owner.downed && (owner.combatActiveTimer || 0) > 0;
+      const leashFromOwner = masterFighting ? 215 : 58;
+
+      let target = null;
+      let bestD = leashFromOwner;
+      if (!owner.downed) {
+        for (const e of this.enemies) {
+          if (e.hp <= 0) continue;
+          const dOwner = dist(owner.x, owner.y, e.x, e.y);
+          if (dOwner > leashFromOwner) continue;
+          const dScore = masterFighting ? dist(a.x, a.y, e.x, e.y) : dOwner;
+          if (dScore < bestD) {
+            bestD = dScore;
+            target = e;
+          }
+        }
+      }
+
+      if (target && dist(a.x, a.y, owner.x, owner.y) <= 245) {
         const dx = target.x - a.x;
         const dy = target.y - a.y;
         const l = Math.hypot(dx, dy) || 1;
         a.flipX = dx < 0;
         if (l > target.radius + 14) {
-          a.x += (dx / l) * a.speed * dt;
-          a.y += (dy / l) * a.speed * dt;
+          const moveSpd = masterFighting ? a.speed : a.speed * 0.65;
+          a.x += (dx / l) * moveSpd * dt;
+          a.y += (dy / l) * moveSpd * dt;
         }
-        if (l <= target.radius + 28 && a.atkTimer <= 0) {
-          a.atkTimer = a.isAlpha ? 0.36 : 0.48;
-          const factor = a.dmgFactor || 0.75;
-          const dmg = Math.max(5, Math.round((owner.baseAtk + owner.baseAtkBonus) * owner.atkMult * factor * owner.summonDmgMult));
-          this._damageEnemy(target, dmg, a.isAlpha, (dx / l) * 95, (dy / l) * 95, owner, true);
-          this._spawnBurst(target.x, target.y, a.isAlpha ? '#fde047' : '#c084fc', 5);
+        if (l <= target.radius + 26 && a.atkTimer <= 0) {
+          a.atkTimer = !masterFighting ? 1.5 : (a.isAlpha ? 0.85 : a.isHeavy ? 1.18 : 1.05);
+          const factor = a.dmgFactor || 0.28;
+          const rawDmg = (owner.baseAtk + owner.baseAtkBonus) * owner.atkMult * factor * owner.summonDmgMult;
+          const dmg = Math.max(3, Math.round(rawDmg * (masterFighting ? 1.0 : 0.35)));
+          const isCrit = masterFighting && a.isAlpha && Math.random() < 0.22;
+          const kb = masterFighting ? 22 : 0;
+          this._damageEnemy(target, dmg, isCrit, (dx / l) * kb, (dy / l) * kb, owner, true);
+          this._spawnBurst(target.x, target.y, a.isAlpha ? '#fde047' : '#c084fc', 4);
+          // Melee clash recoil wears down shadow durability
+          const recoil = Math.max(4, Math.round((target.atk || 14) * (target.isBoss ? 0.8 : target.isElite ? 0.6 : 0.4)));
+          this._damageAlly(a, recoil);
+          if (!a.permanent && a.life <= 0) {
+            this.allies.splice(i, 1);
+            continue;
+          }
         }
       } else {
         const slotAng = this.time * 1.8 + i * 2.1;
-        const tx = owner.x + Math.cos(slotAng) * 50;
-        const ty = owner.y + Math.sin(slotAng) * 50;
-        if (dist(a.x, a.y, owner.x, owner.y) > 420) {
+        const tx = owner.x + Math.cos(slotAng) * 44;
+        const ty = owner.y + Math.sin(slotAng) * 44;
+        if (dist(a.x, a.y, owner.x, owner.y) > 360) {
           a.x = tx;
           a.y = ty;
         } else {
           const dx = tx - a.x;
           const dy = ty - a.y;
-          a.x += dx * Math.min(1, dt * 6);
-          a.y += dy * Math.min(1, dt * 6);
+          a.x += dx * Math.min(1, dt * 6.5);
+          a.y += dy * Math.min(1, dt * 6.5);
           if (Math.abs(dx) > 1) a.flipX = dx < 0;
         }
       }
@@ -3867,16 +4025,27 @@ export class GameEngine {
       ctx.fillRect(b.x - 4, b.y - 4, 8, 8);
     }
 
-    // Allies
+    // Allies (Shadows & Fenrir Wolves)
     for (const a of this.allies) {
-      if (a.isAlpha) {
+      const recovering = (a.respawnTimer || 0) > 0;
+      ctx.save();
+      if (recovering) ctx.globalAlpha = 0.25;
+      if (a.isAlpha && !recovering) {
         ctx.strokeStyle = '#fde047';
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(a.x, a.y, 24, 0, Math.PI * 2);
+        ctx.arc(a.x, a.y, 23, 0, Math.PI * 2);
         ctx.stroke();
       }
-      this.sprites.draw(ctx, a.sprite, a.x, a.y, a.scale, a.flipX, a.animTime, false);
+      this.sprites.draw(ctx, a.sprite, a.x, a.y, recovering ? a.scale * 0.75 : a.scale, a.flipX, a.animTime, false);
+      if (!recovering && a.maxHp && a.hp < a.maxHp) {
+        const bw = 24;
+        ctx.fillStyle = '#090712';
+        ctx.fillRect(a.x - bw / 2, a.y - 24, bw, 4);
+        ctx.fillStyle = '#c084fc';
+        ctx.fillRect(a.x - bw / 2 + 1, a.y - 23, (bw - 2) * clamp(a.hp / a.maxHp, 0, 1), 2);
+      }
+      ctx.restore();
     }
 
     // Auto-Aim Target Reticle

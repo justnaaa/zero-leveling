@@ -440,9 +440,9 @@ export const UPGRADES = [
     title: 'Kontrak Fenrir',
     shortLabel: 'Fenrir +1',
     evolveTitle: '🌟 ALPHA FENRIR',
-    desc: 'Panggil Serigala +30% Dmg. (Lv.3: Evolusi Alpha Fenrir Raksasa!)',
+    desc: 'Serigala Pendamping +15% Dmg (menyerang saat kamu bertarung, maks 2). Lv.3: Evolusi Alpha Fenrir!',
     apply: (p, game) => {
-      p.summonDmgMult += 0.3;
+      p.summonDmgMult += 0.15;
       const isAlpha = (p.upgradeStacks?.summon_wolf || 0) >= 3;
       game.spawnPermanentWolf(p, isAlpha);
     },
