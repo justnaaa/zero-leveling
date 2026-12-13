@@ -84,34 +84,9 @@ export class SpriteBank {
       W: '#cbd5e1', // heavy iron spear
     });
 
-    // 4 Additional Unlockable Season 2-5 Playable Heroes!
-    this._makeHumanoid('nyxara', {
-      O: '#061320',
-      H: '#38bdf8',
-      h: '#bae6fd',
-      S: '#e0f2fe',
-      E: '#e879f9',
-      C: '#0369a1',
-      c: '#7dd3fc',
-      A: '#c084fc',
-      P: '#0c4a6e',
-      B: '#0284c7',
-      W: '#7dd3fc',
-    }, true);
-
-    this._makeHumanoid('damian', {
-      O: '#0f172a',
-      H: '#facc15',
-      h: '#fef08a',
-      S: '#e5b899',
-      E: '#38bdf8',
-      C: '#eab308',
-      c: '#1d4ed8',
-      A: '#38bdf8',
-      P: '#334155',
-      B: '#ca8a04',
-      W: '#38bdf8',
-    });
+    // 4 Additional Unlockable Season 2-5 Playable Heroes (Bespoke silhouettes for Nyxara & Damian!)
+    this._makeNyxaraSprite('nyxara');
+    this._makeDamianSprite('damian');
 
     this._makeHumanoid('ignis', {
       O: '#05140b',
@@ -276,19 +251,7 @@ export class SpriteBank {
     });
 
     // Additional Season Bosses (Season 2 Nyxara, Season 3 Ignis Bone Dragon, Season 5 Architect Core)
-    this._makeHumanoid('boss_nyxara', {
-      O: '#081426',
-      H: '#bae6fd',
-      h: '#ffffff',
-      S: '#e0f2fe',
-      E: '#38bdf8',
-      C: '#0284c7',
-      c: '#7dd3fc',
-      A: '#e879f9',
-      P: '#0c4a6e',
-      B: '#38bdf8',
-      W: '#7dd3fc',
-    }, true);
+    this._makeNyxaraSprite('boss_nyxara', true);
 
     this._makeWolf('boss_ignis', {
       O: '#09070f',
@@ -311,6 +274,96 @@ export class SpriteBank {
       B: '#facc15',
       W: '#ffffff',
     });
+  }
+
+  _makeNyxaraSprite(key = 'nyxara', isBoss = false) {
+    // Bespoke Mirror Sorceress: crystal tiara, twin flowing silver-cyan hair locks, flared astral gown & floating mirror prisms!
+    const pal = {
+      O: '#071120',
+      T: isBoss ? '#f472b6' : '#ffffff', // crystal tiara
+      t: '#38bdf8',
+      H: '#cbd5e1', // silver-ice long hair
+      h: '#7dd3fc',
+      S: '#f1f5f9', // porcelain skin
+      E: isBoss ? '#e879f9' : '#0284c7',
+      R: isBoss ? '#311042' : '#0f172a', // midnight astral gown
+      r: isBoss ? '#a855f7' : '#0284c7', // gown trim
+      G: '#38bdf8', // prism brooch & floating shards
+      g: '#e0f2fe',
+      B: '#1e293b',
+    };
+    const frames = [0, 1].map((step) => {
+      const c = makeCanvas(20, 20);
+      const g = c.getContext('2d');
+      const rows = [
+        '........tTTt........',
+        '......OOtTTtOO......',
+        '.....OHhHHHHhHO.....',
+         step === 0 ? '.gG..OHSSSSSSHO..Gg.' : '.....OHSSSSSSHO.....',
+         step === 0 ? '.Gg.OHhSSEESSHhO.gG.' : '.gG.OHhSSEESSHhO.Gg.',
+        '....OHhSSSSSShHO....',
+        '....OHHOOOOOOHHO....',
+        '...OOHHRrGGrRHHOO...',
+        '...OHHRRRRRRRRHHO...',
+        '..OSSO.RRRRRR.OSSO..',
+        '..OOO.ORrGGrRO.OOO..',
+        '.....ORRRRRRRRO.....',
+        '....ORRRRRRRRRRO....',
+        '....ORrRRRRRRrRO....',
+        '...ORrrRRRRRRrrRO...',
+        '...OOOOOOOOOOOOOO...',
+         step === 0 ? '.....OBBO..OBBO.....' : '......OBBO.OBBO.....',
+         step === 0 ? '.....OOOO..OOOO.....' : '......OOOO.OOOO.....',
+      ];
+      drawGrid(g, rows, pal, 0, 1);
+      return c;
+    });
+    this.cache.set(key, frames);
+  }
+
+  _makeDamianSprite(key = 'damian') {
+    // Bespoke Rank-S Thunder Paladin: dark swept hair w/ gold circlet, broad white-gold winged pauldrons, crimson cape & huge warhammer!
+    const pal = {
+      O: '#090d16',
+      H: '#1e293b', // dark navy-black swept hair
+      h: '#facc15', // electric gold lightning streak & circlet
+      S: '#e2b496',
+      E: '#38bdf8', // electric cyan eyes
+      P: '#f8fafc', // white Rank-S paladin plate
+      G: '#eab308', // gold pauldron trim
+      C: '#991b1b', // crimson commander cape
+      A: '#1d4ed8', // royal blue belt sash
+      L: '#334155', // greaves
+      B: '#ca8a04', // golden sabatons
+      W: '#38bdf8', // thunder warhammer head
+      w: '#e2e8f0',
+      s: '#78350f', // hammer shaft
+    };
+    const frames = [0, 1].map((step) => {
+      const c = makeCanvas(22, 20);
+      const g = c.getContext('2d');
+      const rows = [
+        '......OOOOOOOO........',
+        '.....OHHHHHHHHO.......',
+        '.....OHhhHHHHhO..OOOO.',
+        '.....OHSSSSSSHO.OWWWWO',
+        '.....OSSEESSEEO.OWwwWO',
+        '......OSSSSSSO..OWWWWO',
+        '...OOOGOOOOOOOGOOOOOO.',
+        '..OGGPPPPPPPPPPGGsO...',
+        '.OCGPPPGPPPPGPPPGsO...',
+        '.OCOOSSPPPPPPSSOOss...',
+        '.OCCO..OAAAAO..OO.s...',
+        '.OCCO..OPPPPO.....s...',
+        '..OO...OLLLLOO....O...',
+         step === 0 ? '......OLLO.OLLO.......' : '.......OLLO.OLLO......',
+         step === 0 ? '......OBBO.OBBO.......' : '.......OBBO.OBBO......',
+         step === 0 ? '......OOOO.OOOO.......' : '.......OOOO.OOOO......',
+      ];
+      drawGrid(g, rows, pal, 0, 2);
+      return c;
+    });
+    this.cache.set(key, frames);
   }
 
   _makeHumanoid(key, pal, ponytail = false) {

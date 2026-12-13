@@ -1,7 +1,7 @@
 import { SoundSystem } from './audio.js';
 import { InputController } from './input.js';
 import { SpriteBank } from './sprites.js';
-import { HEROES, SEASONS, STAGES, SHOP_ITEMS, RELICS } from './data.js';
+import { HEROES, SEASONS, STAGES, SHOP_ITEMS, RELICS, MAX_RUN_LEVEL, MAX_SKILL_SLOTS, MAX_SKILL_STACK } from './data.js';
 import { GameEngine } from './engine.js';
 import { CoopSession } from './net.js';
 
@@ -546,23 +546,35 @@ class AppController {
   }
 
   _populateCoopStageSelect() {
+    const prevVal = this.el.coopModeSelect.value;
     this.el.coopModeSelect.innerHTML = '';
-    // Unlocked story chapters + Free play arenas
+
+    const grpStory = document.createElement('optgroup');
+    grpStory.label = '📖 MODE STORY (Buka Chapter & Hero Bersama)';
     for (let i = 0; i <= this.save.unlockedStage; i++) {
       const st = STAGES[i];
       const opt = document.createElement('option');
       opt.value = `story:${st.index}`;
       opt.textContent = `Story ${st.num}: ${st.name}`;
-      if (i === this.save.unlockedStage) opt.selected = true;
-      this.el.coopModeSelect.appendChild(opt);
+      if (!prevVal && i === this.save.unlockedStage) opt.selected = true;
+      grpStory.appendChild(opt);
     }
+    this.el.coopModeSelect.appendChild(grpStory);
+
+    const grpFree = document.createElement('optgroup');
+    grpFree.label = '⚔️ LANGSUNG MAIN (Endless Labirin Bebas)';
     SEASONS.forEach((s) => {
       const stIdx = (s.id - 1) * 10;
       const opt = document.createElement('option');
       opt.value = `free:${stIdx}`;
-      opt.textContent = `Endless Zombie • Biome ${s.label} (${s.title})`;
-      this.el.coopModeSelect.appendChild(opt);
+      opt.textContent = `Langsung Main • Labirin ${s.label} (${s.title})`;
+      grpFree.appendChild(opt);
     });
+    this.el.coopModeSelect.appendChild(grpFree);
+
+    if (prevVal && Array.from(this.el.coopModeSelect.options).some((o) => o.value === prevVal)) {
+      this.el.coopModeSelect.value = prevVal;
+    }
     if (this.coop.active && this.coop.isHost) {
       this.coop.selectedMode = this.el.coopModeSelect.value || 'story:0';
     }
@@ -977,16 +989,19 @@ class AppController {
   }
 
   updateHud({ player, shards, phaseTitle, objective, buffs, party = [] }) {
-    this.el.hudLevelBadge.textContent = `LV. ${player.level}`;
+    const isMaxLv = player.level >= MAX_RUN_LEVEL;
+    this.el.hudLevelBadge.textContent = isMaxLv ? `LV. ${player.level} MAX` : `LV. ${player.level}`;
     const hpPct = Math.max(0, Math.min(100, (player.hp / player.maxHp) * 100));
     this.el.hudHpFill.style.width = `${hpPct}%`;
     this.el.hudHpText.textContent = player.downed
       ? 'BUTUH REVIVE!'
       : `${Math.ceil(player.hp)} / ${player.maxHp}`;
 
-    const xpPct = Math.max(0, Math.min(100, (player.xp / player.xpToNext) * 100));
+    const xpPct = isMaxLv ? 100 : Math.max(0, Math.min(100, (player.xp / player.xpToNext) * 100));
     this.el.hudXpFill.style.width = `${xpPct}%`;
-    this.el.hudXpText.textContent = `XP ${player.xp} / ${player.xpToNext}`;
+    this.el.hudXpText.textContent = isMaxLv
+      ? `LEVEL MAKS (${MAX_RUN_LEVEL})`
+      : `XP ${player.xp} / ${player.xpToNext}`;
 
     // Overdrive Fever Bar & Combo Streak Badge
     if (player.overdriveTimer > 0) {
@@ -1073,13 +1088,14 @@ class AppController {
 
   showLevelUpPrompt(level, choices, stacks = {}) {
     // Always Non-Blocking Quick-Upgrade Strip! Never freezes combat or hides the battlefield!
+    const usedSlots = Object.keys(stacks).filter((k) => stacks[k] > 0).length;
     if (this.el.quickUpgLabel) {
-      this.el.quickUpgLabel.textContent = `⚡ LV.${level}! Pilih Berkah (atau tekan 1/2/3):`;
+      this.el.quickUpgLabel.textContent = `⚡ LV.${level}/${MAX_RUN_LEVEL} • Slot Skill ${usedSlots}/${MAX_SKILL_SLOTS} (Maks Lv.${MAX_SKILL_STACK}):`;
     }
     this.el.coopUpgradeBtns.innerHTML = '';
     choices.forEach((upg, idx) => {
       const nextLv = (stacks[upg.id] || 0) + 1;
-      const evoTag = nextLv === 3 ? ' 🌟EVO!' : ` (Lv.${nextLv})`;
+      const evoTag = nextLv === MAX_SKILL_STACK ? ' 🌟EVO!' : ` (Lv.${nextLv}/${MAX_SKILL_STACK})`;
       const b = document.createElement('button');
       b.className = 'coop-upg-btn';
       b.innerHTML = `<span style="color:#fde047">[${idx + 1}]</span> ${upg.icon} ${upg.shortLabel || upg.title}${evoTag}`;

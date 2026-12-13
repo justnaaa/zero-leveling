@@ -1,8 +1,12 @@
 // Game Balance, Heroes, Zombies, Bosses, Leveling Math, 5-Season (50-Chapter) Connected Story & Soul Shop
 
+export const MAX_RUN_LEVEL = 15;
+export const MAX_SKILL_SLOTS = 5;
+export const MAX_SKILL_STACK = 3;
+
 export function calcXpRequired(level) {
   const safeLv = Math.max(0, Math.floor(Number(level) || 0));
-  return Math.max(35, Math.floor(45 + safeLv * 28 + Math.pow(safeLv, 1.45) * 10));
+  return Math.max(40, Math.floor(48 + safeLv * 32 + Math.pow(safeLv, 1.52) * 12));
 }
 
 export const HEROES = {
@@ -210,9 +214,9 @@ export const ZOMBIE_TYPES = {
     id: 'walker',
     name: 'Zombie Dungeon',
     sprite: 'walker',
-    hp: 46,
-    atk: 11,
-    speed: 78,
+    hp: 54,
+    atk: 14,
+    speed: 90,
     radius: 17,
     scale: 2.8,
     xp: 14,
@@ -222,9 +226,9 @@ export const ZOMBIE_TYPES = {
     id: 'runner',
     name: 'Ghoul Pelari',
     sprite: 'runner',
-    hp: 34,
-    atk: 13,
-    speed: 128,
+    hp: 40,
+    atk: 16,
+    speed: 144,
     radius: 15,
     scale: 2.6,
     xp: 17,
@@ -234,9 +238,9 @@ export const ZOMBIE_TYPES = {
     id: 'brute',
     name: 'Zombie Zirah Besi',
     sprite: 'brute',
-    hp: 125,
-    atk: 20,
-    speed: 56,
+    hp: 148,
+    atk: 24,
+    speed: 64,
     radius: 23,
     scale: 3.4,
     xp: 34,
@@ -247,9 +251,9 @@ export const ZOMBIE_TYPES = {
     id: 'spitter',
     name: 'Zombie Penyembur Racun',
     sprite: 'spitter',
-    hp: 58,
-    atk: 14,
-    speed: 68,
+    hp: 66,
+    atk: 18,
+    speed: 76,
     radius: 17,
     scale: 2.8,
     xp: 24,
@@ -260,9 +264,9 @@ export const ZOMBIE_TYPES = {
     id: 'exploder',
     name: 'Mayat Bara Meledak',
     sprite: 'exploder',
-    hp: 44,
-    atk: 26,
-    speed: 106,
+    hp: 50,
+    atk: 32,
+    speed: 118,
     radius: 16,
     scale: 2.8,
     xp: 22,
@@ -317,10 +321,10 @@ export const BOSSES = {
   boss_nyxara: {
     id: 'boss_nyxara',
     name: 'NYXARA • RATU CERMIN',
-    portrait: './assets/portraits/sistem.png',
+    portrait: './assets/portraits/nyxara.png',
     sprite: 'boss_nyxara',
-    hp: 1480,
-    atk: 29,
+    hp: 1680,
+    atk: 32,
     speed: 112,
     radius: 30,
     scale: 4.3,
@@ -1104,9 +1108,10 @@ export const MISSION_LABELS = {
 export const STAGES = CHAPTER_SPECS.map((sp, idx) => {
   const seasonMeta = SEASONS[sp.s - 1];
   const bossCfg = BOSSES[sp.bossId] || BOSSES.boss_hound;
-  const diffScale = Number((1 + idx * 0.078).toFixed(2));
-  const w1Count = 9 + Math.floor(idx * 0.35);
-  const w2Count = 12 + Math.floor(idx * 0.45);
+  const diffScale = Number((1 + idx * 0.135 + Math.pow(idx, 1.32) * 0.022).toFixed(2));
+  const w1Count = 10 + Math.floor(idx * 0.42);
+  const w2Count = 13 + Math.floor(idx * 0.52);
+  const combatRoomCount = idx < 3 ? 2 : idx < 8 ? 3 : idx < 15 ? 4 : idx < 25 ? 5 : idx < 38 ? 6 : 8;
 
   // Rotate mission types within each 10-chapter season so consecutive chapters always feel fresh!
   // Ch 1, 2, 7, 8, 10 -> RAID (Breach Bridge + Boss)
@@ -1139,6 +1144,7 @@ export const STAGES = CHAPTER_SPECS.map((sp, idx) => {
       : `${MISSION_LABELS[missionType].badge} • ${bossCfg.name}`,
     portrait: sp.portrait,
     diffScale,
+    combatRoomCount,
     waves: [
       { count: w1Count, mix: sp.mix[0] },
       { count: w2Count, mix: sp.mix[1] },

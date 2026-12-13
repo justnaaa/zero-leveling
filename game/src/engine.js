@@ -1,4 +1,15 @@
-import { HEROES, ZOMBIE_TYPES, BOSSES, UPGRADES, RELICS, STAGES, calcXpRequired } from './data.js';
+import {
+  HEROES,
+  ZOMBIE_TYPES,
+  BOSSES,
+  UPGRADES,
+  RELICS,
+  STAGES,
+  MAX_RUN_LEVEL,
+  MAX_SKILL_SLOTS,
+  MAX_SKILL_STACK,
+  calcXpRequired,
+} from './data.js';
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -66,6 +77,7 @@ export class GameEngine {
     this.pillars = [];
     this.prisms = [];
     this.hazards = [];
+    this.traps = [];
     this.shrine = null;
     this.soulCore = null;
     this.shadowSouls = [];
@@ -98,7 +110,7 @@ export class GameEngine {
     this.victoryTimer = 0;
     this.kills = 0;
     this.shardsEarned = 0;
-    this.appliedBuffLabels = [];
+    this.buffToasts = [];
 
     this.camera = { x: 0, y: 0, zoom: 1 };
 
@@ -240,6 +252,7 @@ export class GameEngine {
     this.pillars = [];
     this.prisms = [];
     this.hazards = [];
+    this.traps = [];
     this.shrine = null;
     this.soulCore = null;
     this.floorPortal = null;
@@ -250,7 +263,7 @@ export class GameEngine {
     this.floatTexts = [];
     this.particles = [];
     this.pings = [];
-    this.appliedBuffLabels = [];
+    this.buffToasts = [];
 
     this.pendingLevelUps = 0;
     this.activeUpgradeChoices = null;
@@ -282,7 +295,7 @@ export class GameEngine {
           const relic = RELICS.find((r) => r.id === rid);
           if (!relic) continue;
           relic.applyStart(p, this);
-          if (p === this.player) this.appliedBuffLabels.push(`${relic.icon} ${relic.name}`);
+          if (p === this.player) this.pushBuffToast(`${relic.icon} ${relic.name}`, 3.8);
         }
       }
     }
@@ -320,89 +333,195 @@ export class GameEngine {
     this.shardsEarned += n;
   }
 
-  _buildDungeonGeometry(stageIdx, floorNum) {
-    const variant = (stageIdx + floorNum - 1) % 3;
-    const makeRoom = (id, kind, label, cx, cy, w, h, cleared = false) => ({
-      id,
-      kind,
-      label,
-      cx,
-      cy,
-      w,
-      h,
-      x1: cx - w / 2,
-      y1: cy - h / 2,
-      x2: cx + w / 2,
-      y2: cy + h / 2,
-      state: cleared ? 'CLEARED' : 'UNVISITED',
-      discovered: cleared || id === 1,
+  pushBuffToast(text, ttl = 3.2) {
+    if (!text) return;
+    this.buffToasts.push({ text, life: ttl });
+    if (this.buffToasts.length > 3) this.buffToasts.shift();
+  }
+
+  _getAvailableUpgrades(p = this.player) {
+    const stacks = p?.upgradeStacks || {};
+    const chosenIds = Object.keys(stacks).filter((id) => stacks[id] > 0);
+    const slotsFull = chosenIds.length >= MAX_SKILL_SLOTS;
+    return UPGRADES.filter((u) => {
+      const cur = stacks[u.id] || 0;
+      if (cur >= MAX_SKILL_STACK) return false;
+      if (slotsFull && cur === 0) return false;
+      return true;
     });
+  }
 
-    // Overlap margin (80px > 2x entity clamp margin) ensures inner walkable collision boxes overlap smoothly across doorways!
-    const ov = 80;
-    const cw = 96; // half corridor width (192px wide stone corridors!)
-    let rooms = [];
-    let corridors = [];
-    let gateAnchors = [];
+  _buildDungeonGeometry(stageIdx, floorNum) {
+    // Progressive Labyrinth Length: grows longer with Story Chapters AND Free Play Endless Floors!
+    const numCombat = this.mode === 'free'
+      ? Math.min(8, 2 + Math.floor(floorNum * 0.85))
+      : (this.stage?.combatRoomCount || 2);
+    const numTreasure = numCombat >= 5 ? 2 : 1;
 
-    if (variant === 0) {
-      // Variant 0: Grand North Spire + East Treasure Wing
-      rooms = [
-        makeRoom(0, 'START', 'AULA AWAL', 0, 0, 380, 380, true),
-        makeRoom(1, 'COMBAT_A', 'RUANG PENJAGA', 0, -790, 600, 560, false),
-        makeRoom(2, 'TREASURE', 'RUANG PUSAKA', 750, -790, 420, 420, true),
-        makeRoom(3, 'COMBAT_B', 'RUANG MISI', 0, -1720, 680, 660, false),
-        makeRoom(4, 'BOSS', 'TAHTA BOS', 0, -2720, 780, 780, false),
-      ];
-      corridors = [
-        { from: 0, to: 1, cx: 0, x1: -cw, x2: cw, y1: -510 - ov, y2: -190 + ov, orient: 'V', bossGate: false },
-        { from: 1, to: 2, cx: 420, x1: 300 - ov, x2: 540 + ov, y1: -790 - cw, y2: -790 + cw, orient: 'H', bossGate: false },
-        { from: 1, to: 3, cx: 0, x1: -cw, x2: cw, y1: -1390 - ov, y2: -1070 + ov, orient: 'V', bossGate: false },
-        { from: 3, to: 4, cx: 0, x1: -cw, x2: cw, y1: -2330 - ov, y2: -2050 + ov, orient: 'V', bossGate: true },
-      ];
-      gateAnchors = [
-        { cx: 0, y: -350 },
-        { cx: 0, y: -1230 },
-      ];
-    } else if (variant === 1) {
-      // Variant 1: East Turn Labyrinth + West Treasure Wing
-      rooms = [
-        makeRoom(0, 'START', 'AULA AWAL', 0, 0, 380, 380, true),
-        makeRoom(1, 'COMBAT_A', 'RUANG PENJAGA', 0, -790, 600, 560, false),
-        makeRoom(2, 'TREASURE', 'RUANG PUSAKA', -750, -790, 420, 420, true),
-        makeRoom(3, 'COMBAT_B', 'RUANG MISI', 960, -790, 680, 660, false),
-        makeRoom(4, 'BOSS', 'TAHTA BOS', 960, -1830, 780, 780, false),
-      ];
-      corridors = [
-        { from: 0, to: 1, cx: 0, x1: -cw, x2: cw, y1: -510 - ov, y2: -190 + ov, orient: 'V', bossGate: false },
-        { from: 1, to: 2, cx: -420, x1: -540 - ov, x2: -300 + ov, y1: -790 - cw, y2: -790 + cw, orient: 'H', bossGate: false },
-        { from: 1, to: 3, cx: 460, x1: 300 - ov, x2: 620 + ov, y1: -790 - cw, y2: -790 + cw, orient: 'H', bossGate: false },
-        { from: 3, to: 4, cx: 960, x1: 960 - cw, x2: 960 + cw, y1: -1440 - ov, y2: -1120 + ov, orient: 'V', bossGate: true },
-      ];
-      gateAnchors = [
-        { cx: 0, y: -350 },
-        { cx: 960, y: -1280 },
-      ];
-    } else {
-      // Variant 2: West Turn Labyrinth + East Treasure Wing
-      rooms = [
-        makeRoom(0, 'START', 'AULA AWAL', 0, 0, 380, 380, true),
-        makeRoom(1, 'COMBAT_A', 'RUANG PENJAGA', 0, -790, 600, 560, false),
-        makeRoom(2, 'TREASURE', 'RUANG PUSAKA', 750, -790, 420, 420, true),
-        makeRoom(3, 'COMBAT_B', 'RUANG MISI', -960, -790, 680, 660, false),
-        makeRoom(4, 'BOSS', 'TAHTA BOS', -960, -1830, 780, 780, false),
-      ];
-      corridors = [
-        { from: 0, to: 1, cx: 0, x1: -cw, x2: cw, y1: -510 - ov, y2: -190 + ov, orient: 'V', bossGate: false },
-        { from: 1, to: 2, cx: 420, x1: 300 - ov, x2: 540 + ov, y1: -790 - cw, y2: -790 + cw, orient: 'H', bossGate: false },
-        { from: 1, to: 3, cx: -460, x1: -620 - ov, x2: -300 + ov, y1: -790 - cw, y2: -790 + cw, orient: 'H', bossGate: false },
-        { from: 3, to: 4, cx: -960, x1: -960 - cw, x2: -960 + cw, y1: -1440 - ov, y2: -1120 + ov, orient: 'V', bossGate: true },
-      ];
-      gateAnchors = [
-        { cx: 0, y: -350 },
-        { cx: -960, y: -1280 },
-      ];
+    // Deterministic PRNG seeded strictly by (stageIdx, floorNum) so Co-op Host & Clients build identical labyrinths
+    let seed = (((stageIdx + 1) * 7919) + (floorNum * 3571) + 17) >>> 0;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+
+    const STEP = 1040;
+    const ov = 80; // > 2x entity clamp margin for seamless doorway transitions
+    const cw = 96; // 192px wide stone corridors
+
+    const rooms = [];
+    const corridors = [];
+    const gateAnchors = [];
+    const used = new Set();
+
+    const makeRoom = (kind, label, gx, gy, w, h, cleared = false, extra = {}) => {
+      const id = rooms.length;
+      const cx = gx * STEP;
+      const cy = gy * STEP;
+      used.add(`${gx},${gy}`);
+      const rm = {
+        id,
+        kind,
+        label,
+        gx,
+        gy,
+        cx,
+        cy,
+        w,
+        h,
+        x1: cx - w / 2,
+        y1: cy - h / 2,
+        x2: cx + w / 2,
+        y2: cy + h / 2,
+        state: cleared ? 'CLEARED' : 'UNVISITED',
+        discovered: cleared || id === 1,
+        ...extra,
+      };
+      rooms.push(rm);
+      return rm;
+    };
+
+    const connectRooms = (rA, rB, bossGate = false, addPowerGate = false) => {
+      if (rA.gx === rB.gx) {
+        const north = rA.cy < rB.cy ? rA : rB;
+        const south = rA.cy < rB.cy ? rB : rA;
+        corridors.push({
+          from: rA.id,
+          to: rB.id,
+          cx: rA.cx,
+          x1: rA.cx - cw,
+          x2: rA.cx + cw,
+          y1: north.y2 - ov,
+          y2: south.y1 + ov,
+          orient: 'V',
+          bossGate,
+        });
+        if (addPowerGate && !bossGate && gateAnchors.length < 3) {
+          gateAnchors.push({ cx: rA.cx, y: Math.round((north.y2 + south.y1) / 2) });
+        }
+      } else {
+        const west = rA.cx < rB.cx ? rA : rB;
+        const east = rA.cx < rB.cx ? rB : rA;
+        corridors.push({
+          from: rA.id,
+          to: rB.id,
+          cx: Math.round((west.x2 + east.x1) / 2),
+          x1: west.x2 - ov,
+          x2: east.x1 + ov,
+          y1: rA.cy - cw,
+          y2: rA.cy + cw,
+          orient: 'H',
+          bossGate,
+        });
+      }
+    };
+
+    // 1. Room 0: Start Hall at (0, 0)
+    const startRoom = makeRoom('START', 'AULA AWAL', 0, 0, 380, 380, true, { depth: 0, archetype: 'START' });
+
+    // 2. Progressive Winding Combat Spine (never steps South, so North is ALWAYS open!)
+    const midArchetypes = [
+      { archetype: 'TRAP', label: 'LORONG JEBAKAN' },
+      { archetype: 'HORDE', label: 'SARANG HORDE' },
+      { archetype: 'ELITE', label: 'AULA EKSEKUTOR' },
+    ];
+    const combatRooms = [];
+    let gx = 0;
+    let gy = -1;
+    let prevRoom = startRoom;
+    let horizRun = 0;
+
+    for (let step = 1; step <= numCombat; step++) {
+      const isPreBoss = step === numCombat;
+      let kind = isPreBoss ? 'COMBAT_B' : 'COMBAT_A';
+      let label = 'RUANG PENJAGA';
+      let archetype = 'VANGUARD';
+      let rw = isPreBoss ? 680 : 620;
+      let rh = isPreBoss ? 660 : 580;
+
+      if (isPreBoss) {
+        label = 'RUANG MISI';
+        archetype = 'MISSION';
+      } else if (step > 1) {
+        const pick = midArchetypes[(step - 2 + stageIdx + floorNum) % midArchetypes.length];
+        archetype = pick.archetype;
+        label = `${pick.label} ${step}`;
+      }
+
+      const rm = makeRoom(kind, label, gx, gy, rw, rh, false, { depth: step, archetype, isPreBoss });
+      const wantGate = prevRoom.gx === gx && (step === 1 || step === Math.ceil(numCombat / 2) + 1);
+      connectRooms(prevRoom, rm, false, wantGate);
+      combatRooms.push(rm);
+      prevRoom = rm;
+
+      if (!isPreBoss) {
+        // Choose next grid cell: North (0, -1), East (+1, 0), or West (-1, 0)
+        const candidates = [{ nx: gx, ny: gy - 1, dir: 'N' }];
+        if (horizRun < 2) {
+          if (gx + 1 <= 2 && !used.has(`${gx + 1},${gy}`)) {
+            candidates.push({ nx: gx + 1, ny: gy, dir: 'E' }, { nx: gx + 1, ny: gy, dir: 'E' });
+          }
+          if (gx - 1 >= -2 && !used.has(`${gx - 1},${gy}`)) {
+            candidates.push({ nx: gx - 1, ny: gy, dir: 'W' }, { nx: gx - 1, ny: gy, dir: 'W' });
+          }
+        }
+        const chosen = candidates[Math.floor(rand() * candidates.length)];
+        horizRun = chosen.dir === 'N' ? 0 : horizRun + 1;
+        gx = chosen.nx;
+        gy = chosen.ny;
+      }
     }
+
+    // 3. Side Treasure & Blood Altar Wings branching off Combat Rooms
+    let placedTreasure = 0;
+    for (let idx = 0; idx < combatRooms.length && placedTreasure < numTreasure; idx++) {
+      if (placedTreasure === 1 && idx < Math.floor(combatRooms.length / 2)) continue;
+      const anchor = combatRooms[idx];
+      const dirs = rand() < 0.5 ? [1, -1] : [-1, 1];
+      for (const dx of dirs) {
+        const tx = anchor.gx + dx;
+        const ty = anchor.gy;
+        if (!used.has(`${tx},${ty}`)) {
+          const tLabel = placedTreasure === 0 ? 'RUANG PUSAKA' : 'RUANG RELIQUARY';
+          const tr = makeRoom('TREASURE', tLabel, tx, ty, 420, 420, true, {
+            depth: anchor.depth,
+            archetype: 'TREASURE',
+            treasureIdx: placedTreasure,
+          });
+          connectRooms(anchor, tr, false, false);
+          placedTreasure++;
+          break;
+        }
+      }
+    }
+
+    // 4. Boss Throne Chamber strictly North of the final Pre-Boss Mission Room
+    const preBossRoom = combatRooms[combatRooms.length - 1];
+    const bossRoom = makeRoom('BOSS', 'TAHTA BOS', preBossRoom.gx, preBossRoom.gy - 1, 780, 780, false, {
+      depth: numCombat + 1,
+      archetype: 'BOSS',
+    });
+    connectRooms(preBossRoom, bossRoom, true, false);
 
     return { rooms, corridors, gateAnchors };
   }
@@ -482,87 +601,102 @@ export class GameEngine {
   }
 
   _initStaticDungeonProps() {
-    const r1 = this.rooms[1];
-    const r2 = this.rooms[2];
-    const r3 = this.rooms[3];
-    const r4 = this.rooms[4];
-
-    this.pillars = [
-      // Room 1 Pillars
-      { x: r1.cx - 145, y: r1.cy - 120, radius: 24 },
-      { x: r1.cx + 145, y: r1.cy - 120, radius: 24 },
-      { x: r1.cx - 145, y: r1.cy + 120, radius: 24 },
-      { x: r1.cx + 145, y: r1.cy + 120, radius: 24 },
-      // Room 3 Pillars
-      { x: r3.cx - 180, y: r3.cy - 160, radius: 25 },
-      { x: r3.cx + 180, y: r3.cy - 160, radius: 25 },
-      { x: r3.cx - 180, y: r3.cy + 160, radius: 25 },
-      { x: r3.cx + 180, y: r3.cy + 160, radius: 25 },
-      // Room 4 Boss Chamber Pillars
-      { x: r4.cx - 210, y: r4.cy - 210, radius: 26 },
-      { x: r4.cx + 210, y: r4.cy - 210, radius: 26 },
-      { x: r4.cx - 210, y: r4.cy + 210, radius: 26 },
-      { x: r4.cx + 210, y: r4.cy + 210, radius: 26 },
-    ];
-
+    this.pillars = [];
     this.prisms = [];
     this.hazards = [];
-    if (this.biome === 'mirror') {
-      this.prisms = [
-        { x: r1.cx, y: r1.cy, radius: 21, cd: 0 },
-        { x: r3.cx - 200, y: r3.cy, radius: 22, cd: 0 },
-        { x: r3.cx + 200, y: r3.cy, radius: 22, cd: 0 },
-        { x: r4.cx, y: r4.cy - 180, radius: 22, cd: 0 },
-      ];
-    } else if (this.biome === 'swamp') {
-      this.hazards = [
-        { kind: 'poison', x: r1.cx, y: r1.cy, radius: 68 },
-        { kind: 'poison', x: r3.cx - 140, y: r3.cy - 110, radius: 75 },
-        { kind: 'poison', x: r3.cx + 150, y: r3.cy + 110, radius: 75 },
-      ];
-    } else if (this.biome === 'celestial') {
-      this.hazards = [
-        { kind: 'haste', x: r1.cx, y: r1.cy, radius: 52 },
-        { kind: 'haste', x: r3.cx - 170, y: r3.cy, radius: 54 },
-        { kind: 'haste', x: r3.cx + 170, y: r3.cy, radius: 54 },
-        { kind: 'haste', x: r4.cx, y: r4.cy + 190, radius: 56 },
-      ];
+    this.traps = [];
+
+    const combatRooms = this.rooms.filter((r) => r.kind === 'COMBAT_A' || r.kind === 'COMBAT_B');
+    const treasureRooms = this.rooms.filter((r) => r.kind === 'TREASURE');
+    const bossRoom = this.rooms.find((r) => r.kind === 'BOSS');
+
+    for (const r of combatRooms) {
+      const px = r.kind === 'COMBAT_B' ? 180 : 148;
+      const py = r.kind === 'COMBAT_B' ? 160 : 124;
+      const rad = r.kind === 'COMBAT_B' ? 25 : 24;
+      this.pillars.push(
+        { x: r.cx - px, y: r.cy - py, radius: rad },
+        { x: r.cx + px, y: r.cy - py, radius: rad },
+        { x: r.cx - px, y: r.cy + py, radius: rad },
+        { x: r.cx + px, y: r.cy + py, radius: rad }
+      );
+
+      if (this.biome === 'mirror') {
+        if (r.kind === 'COMBAT_B') {
+          this.prisms.push({ x: r.cx - 200, y: r.cy, radius: 22, cd: 0 }, { x: r.cx + 200, y: r.cy, radius: 22, cd: 0 });
+        } else {
+          this.prisms.push({ x: r.cx, y: r.cy, radius: 21, cd: 0 });
+        }
+      } else if (this.biome === 'swamp') {
+        if (r.kind === 'COMBAT_B') {
+          this.hazards.push({ kind: 'poison', x: r.cx - 140, y: r.cy - 110, radius: 72 }, { kind: 'poison', x: r.cx + 140, y: r.cy + 110, radius: 72 });
+        } else {
+          this.hazards.push({ kind: 'poison', x: r.cx, y: r.cy, radius: 66 });
+        }
+      } else if (this.biome === 'celestial') {
+        this.hazards.push({ kind: 'haste', x: r.cx, y: r.cy, radius: 52 });
+      }
+
+      // Floor Rune Spike Traps in TRAP rooms & deeper Mission rooms!
+      if (r.archetype === 'TRAP') {
+        const spots = [
+          [r.cx - 95, r.cy],
+          [r.cx + 95, r.cy],
+          [r.cx, r.cy - 95],
+          [r.cx, r.cy + 95],
+        ];
+        spots.forEach(([tx, ty], i) => {
+          this.traps.push({ x: tx, y: ty, radius: 38, timer: (i % 2) * 1.8, state: 'SAFE', hitCd: 0 });
+        });
+      } else if (r.kind === 'COMBAT_B' && (this.stageIndex >= 2 || this.dungeonFloor >= 2) && this.missionType !== 'DEFEND') {
+        this.traps.push(
+          { x: r.cx - 120, y: r.cy + 10, radius: 38, timer: 0.4, state: 'SAFE', hitCd: 0 },
+          { x: r.cx + 120, y: r.cy - 10, radius: 38, timer: 2.2, state: 'SAFE', hitCd: 0 }
+        );
+      }
+    }
+
+    if (bossRoom) {
+      this.pillars.push(
+        { x: bossRoom.cx - 210, y: bossRoom.cy - 210, radius: 26 },
+        { x: bossRoom.cx + 210, y: bossRoom.cy - 210, radius: 26 },
+        { x: bossRoom.cx - 210, y: bossRoom.cy + 210, radius: 26 },
+        { x: bossRoom.cx + 210, y: bossRoom.cy + 210, radius: 26 }
+      );
+      if (this.biome === 'mirror') this.prisms.push({ x: bossRoom.cx, y: bossRoom.cy - 180, radius: 22, cd: 0 });
+      if (this.biome === 'celestial') this.hazards.push({ kind: 'haste', x: bossRoom.cx, y: bossRoom.cy + 190, radius: 56 });
     }
 
     if (this.isNetClient) return;
 
-    // Destructible Soul Chests & Treasure Room Loot
-    this.crates = [
-      { x: r1.cx - 220, y: r1.cy, hp: 28, maxHp: 28, radius: 18, flash: 0 },
-      { x: r2.cx - 115, y: r2.cy - 105, hp: 24, maxHp: 24, radius: 18, flash: 0 },
-      { x: r2.cx + 115, y: r2.cy - 105, hp: 24, maxHp: 24, radius: 18, flash: 0 },
-      { x: r2.cx - 115, y: r2.cy + 105, hp: 24, maxHp: 24, radius: 18, flash: 0 },
-      { x: r3.cx + 240, y: r3.cy - 220, hp: 32, maxHp: 32, radius: 18, flash: 0 },
-    ];
-    // Guaranteed Golden Treasure Chest inside Room 2 (Treasure Wing)!
-    this.pickups.push({ kind: 'chest', x: r2.cx + 110, y: r2.cy + 105, shards: 8 });
+    this.crates = [];
+    const barrelCoords = [];
 
-    // Blood Pact Altar inside Room 2 (Side Treasure & Altar Room!)
-    this.shrine = {
-      x: r2.cx,
-      y: r2.cy,
-      radius: 46,
-      charge: 0,
-      used: false,
-    };
+    for (const r of combatRooms) {
+      this.crates.push({ x: r.cx - (r.w / 2 - 75), y: r.cy - (r.h / 2 - 75), hp: 28, maxHp: 28, radius: 18, flash: 0 });
+      barrelCoords.push([r.cx - 125, r.cy], [r.cx + 125, r.cy]);
+      if (r.archetype === 'HORDE' || (r.kind === 'COMBAT_B' && this.missionType === 'FRENZY')) {
+        barrelCoords.push([r.cx - 200, r.cy + 130], [r.cx + 200, r.cy + 130], [r.cx, r.cy - 165]);
+      }
+    }
 
-    // Explosive Crimson Barrels across Combat & Boss Rooms
-    const barrelCoords = [
-      [r1.cx - 120, r1.cy], [r1.cx + 120, r1.cy],
-      [r3.cx - 150, r3.cy - 40], [r3.cx + 150, r3.cy - 40], [r3.cx, r3.cy + 150],
-      [r4.cx - 180, r4.cy], [r4.cx + 180, r4.cy],
-    ];
-    if (this.missionType === 'FRENZY') {
-      barrelCoords.push(
-        [r3.cx - 220, r3.cy + 130],
-        [r3.cx + 220, r3.cy + 130],
-        [r3.cx, r3.cy - 180]
+    treasureRooms.forEach((tr, idx) => {
+      this.crates.push(
+        { x: tr.cx - 115, y: tr.cy - 105, hp: 24, maxHp: 24, radius: 18, flash: 0 },
+        { x: tr.cx + 115, y: tr.cy - 105, hp: 24, maxHp: 24, radius: 18, flash: 0 },
+        { x: tr.cx - 115, y: tr.cy + 105, hp: 24, maxHp: 24, radius: 18, flash: 0 }
       );
+      this.pickups.push({ kind: 'chest', x: tr.cx + 110, y: tr.cy + 105, shards: 8 });
+      if (idx === 0) {
+        this.shrine = { x: tr.cx, y: tr.cy, radius: 46, charge: 0, used: false };
+      } else {
+        this.pickups.push({ kind: 'chest', x: tr.cx, y: tr.cy, shards: 10 });
+        this.pickups.push({ kind: 'heal', x: tr.cx, y: tr.cy - 54, val: 45 });
+      }
+    });
+
+    if (bossRoom) {
+      barrelCoords.push([bossRoom.cx - 180, bossRoom.cy], [bossRoom.cx + 180, bossRoom.cy]);
     }
     this.barrels = barrelCoords.map(([bx, by]) => ({ x: bx, y: by, hp: 18, radius: 16, flash: 0 }));
   }
@@ -625,7 +759,7 @@ export class GameEngine {
   receiveRemoteUpgrade(peerId, upgradeId) {
     if (!this.isCoop || this.isNetClient) return;
     const p = this.players.find((item) => item.id === peerId);
-    const upg = UPGRADES.find((u) => u.id === upgradeId);
+    const upg = p ? this._getAvailableUpgrades(p).find((u) => u.id === upgradeId) : null;
     if (p && upg) {
       this._applyUpgradeToHero(p, upg);
       p.invulnTimer = Math.max(p.invulnTimer, 0.7);
@@ -687,7 +821,13 @@ export class GameEngine {
   }
 
   _floorDiffMult() {
-    return this.mode === 'free' ? Math.min(3.0, 1 + (this.dungeonFloor - 1) * 0.32) : 1.0;
+    return this.mode === 'free' ? Math.min(4.5, 1 + (this.dungeonFloor - 1) * 0.38) : 1.0;
+  }
+
+  _levelDiffMult() {
+    if (!this.players.length) return 1.0;
+    const avgLv = this.players.reduce((acc, p) => acc + (p.level || 1), 0) / this.players.length;
+    return 1 + Math.max(0, avgLv - 1) * 0.065;
   }
 
   // ================= MULTI-ROOM DUNGEON WALKABILITY & ROOM TRIGGERS =================
@@ -697,8 +837,9 @@ export class GameEngine {
       const lr = this.rooms[this.lockedRoomId];
       return lr ? [lr] : this.rooms;
     }
-    const r3Cleared = this.rooms[3]?.state === 'CLEARED';
-    const activeCorridors = r3Cleared
+    const preBoss = this.rooms.find((r) => r.isPreBoss);
+    const preBossCleared = !preBoss || preBoss.state === 'CLEARED';
+    const activeCorridors = preBossCleared
       ? this.corridors
       : this.corridors.filter((c) => !c.bossGate);
     return [...this.rooms, ...activeCorridors];
@@ -855,9 +996,9 @@ export class GameEngine {
     if (this.waveRemainingToSpawn > 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
-        const baseInterval = (this.missionType === 'FRENZY' && room.kind === 'COMBAT_B') ? 0.24 : 0.52;
-        this.spawnTimer = baseInterval;
-        const batch = Math.min(this.waveRemainingToSpawn, this.missionType === 'FRENZY' ? 3 : 2);
+        const isFastSwarm = room.archetype === 'HORDE' || (this.missionType === 'FRENZY' && room.kind === 'COMBAT_B');
+        this.spawnTimer = isFastSwarm ? 0.25 : 0.48;
+        const batch = Math.min(this.waveRemainingToSpawn, isFastSwarm ? 3 : 2);
         for (let k = 0; k < batch; k++) {
           this._spawnZombieInRoom(room, false);
           this.waveRemainingToSpawn--;
@@ -884,12 +1025,17 @@ export class GameEngine {
           this.floorPortal = { x: room.cx, y: room.cy };
         }
       } else {
-        const msg = room.id === 1
-          ? '🔓 RUANG PENJAGA BERSIH! CEK RUANG PUSAKA!'
-          : '🔓 GERBANG RUANG BOS TERBUKA!';
+        const msg = room.isPreBoss
+          ? '🔓 GERBANG RUANG BOS TERBUKA!'
+          : `🔓 ${room.label} BERSIH! LANJUTKAN!`;
         this._unlockCurrentRoom(room, msg);
       }
     }
+  }
+
+  _roomDiffScale(room) {
+    const depthBonus = 1 + Math.max(0, ((room?.depth || 1) - 1)) * 0.13;
+    return this._floorDiffMult() * this._levelDiffMult() * depthBonus;
   }
 
   _activateCombatRoom(room) {
@@ -916,18 +1062,40 @@ export class GameEngine {
       }
     }
 
-    const coopScale = 1 + (this.players.length - 1) * 0.35;
+    const coopScale = 1 + (this.players.length - 1) * 0.38;
+    const depthWaveBonus = 1 + Math.max(0, (room.depth || 1) - 1) * 0.1;
+    const rmScale = this._roomDiffScale(room);
     this.waveIndex += 1;
 
     if (room.kind === 'COMBAT_A') {
-      const w0 = this.stage.waves[0] || { count: 10, mix: ['walker', 'runner'] };
-      this.currentWaveMix = w0.mix;
-      this.waveRemainingToSpawn = Math.max(6, Math.round(w0.count * 0.85 * coopScale));
-      this.spawnTimer = 0.15;
-      this._spawnZombieInRoom(room, true); // Guaranteed Crowned Elite for Shadow Extraction!
-      this.addFloatText(room.cx, room.cy - 40, '🔒 RUANG PENJAGA TERKUNCI!', '#fde047', 16);
+      const wIdx = Math.min((this.stage.waves?.length || 1) - 1, (room.depth || 1) > 2 ? 1 : 0);
+      const wCfg = this.stage.waves[wIdx] || { count: 11, mix: ['walker', 'runner'] };
+      this.currentWaveMix = wCfg.mix;
+
+      if (room.archetype === 'ELITE') {
+        this.waveRemainingToSpawn = Math.max(7, Math.round(wCfg.count * 0.9 * depthWaveBonus * coopScale));
+        this.spawnTimer = 0.2;
+        this._spawnZombieInRoom(room, true);
+        this._spawnZombieInRoom(room, true);
+        this.addFloatText(room.cx, room.cy - 44, '👑⚡ SERGAP 2 JENDERAL MUTASI!', '#fde047', 16);
+      } else if (room.archetype === 'HORDE') {
+        this.waveRemainingToSpawn = Math.max(10, Math.round(wCfg.count * 1.45 * depthWaveBonus * coopScale));
+        this.spawnTimer = 0.12;
+        this._spawnZombieInRoom(room, true);
+        this.addFloatText(room.cx, room.cy - 44, '🔥 SERBUAN HORDE MENGGILA!', '#fb923c', 16);
+      } else if (room.archetype === 'TRAP') {
+        this.waveRemainingToSpawn = Math.max(7, Math.round(wCfg.count * 0.95 * depthWaveBonus * coopScale));
+        this.spawnTimer = 0.15;
+        this._spawnZombieInRoom(room, true);
+        this.addFloatText(room.cx, room.cy - 44, '⚠️ AWAS JEBAKAN DURI RUNE!', '#f87171', 16);
+      } else {
+        this.waveRemainingToSpawn = Math.max(7, Math.round(wCfg.count * 0.92 * depthWaveBonus * coopScale));
+        this.spawnTimer = 0.15;
+        this._spawnZombieInRoom(room, true);
+        this.addFloatText(room.cx, room.cy - 40, '🔒 RUANG PENJAGA TERKUNCI!', '#fde047', 16);
+      }
     } else if (room.kind === 'COMBAT_B') {
-      const w1 = this.stage.waves[1] || { count: 13, mix: ['walker', 'runner', 'brute'] };
+      const w1 = this.stage.waves[1] || { count: 14, mix: ['walker', 'runner', 'brute'] };
       this.currentWaveMix = w1.mix;
 
       if (this.missionType === 'DEFEND') {
@@ -946,17 +1114,18 @@ export class GameEngine {
         ];
         const eTypes = ['brute', 'spitter', 'runner'];
         spots.forEach(([ex, ey], i) => {
-          this._spawnZombie(eTypes[i], ex, ey, this._floorDiffMult() * 1.25, true, true);
-          this._spawnZombie('walker', ex + 34, ey + 22, this._floorDiffMult(), false);
+          this._spawnZombie(eTypes[i], ex, ey, rmScale * 1.25, true, true);
+          this._spawnZombie('walker', ex + 34, ey + 22, rmScale, false);
         });
-        this.waveRemainingToSpawn = Math.round(7 * coopScale);
+        this.waveRemainingToSpawn = Math.round(8 * depthWaveBonus * coopScale);
         this.spawnTimer = 0.8;
         this.addFloatText(room.cx, room.cy - 46, '👑 BURU 3 JENDERAL ELITE!', '#fde047', 16);
       } else {
-        const frenzyMult = this.missionType === 'FRENZY' ? 1.7 : 1.0;
-        this.waveRemainingToSpawn = Math.max(8, Math.round(w1.count * frenzyMult * coopScale));
+        const frenzyMult = this.missionType === 'FRENZY' ? 1.7 : 1.08;
+        this.waveRemainingToSpawn = Math.max(9, Math.round(w1.count * frenzyMult * depthWaveBonus * coopScale));
         this.spawnTimer = 0.15;
         this._spawnZombieInRoom(room, true);
+        if (room.depth >= 4) this._spawnZombieInRoom(room, true);
         this.addFloatText(
           room.cx,
           room.cy - 46,
@@ -970,10 +1139,10 @@ export class GameEngine {
       const bossId = this.mode === 'story'
         ? this.stage.bossId
         : bossKeys[(this.stageIndex + this.dungeonFloor - 1) % bossKeys.length];
-      this._spawnStageBossInRoom(bossId, room, this._floorDiffMult());
-      this.waveRemainingToSpawn = Math.round(4 * coopScale);
+      this._spawnStageBossInRoom(bossId, room, rmScale);
+      this.waveRemainingToSpawn = Math.round((4 + Math.floor((room.depth || 3) / 2)) * coopScale);
       this.currentWaveMix = this.stage.waves[1]?.mix || ['runner', 'walker'];
-      this.spawnTimer = 1.2;
+      this.spawnTimer = 1.1;
     }
     this._syncHud();
   }
@@ -987,8 +1156,8 @@ export class GameEngine {
     this.addFloatText(this.player.x, this.player.y - 42, bannerText, '#4ade80', 16);
 
     // Room-clear reward drops!
-    this.pickups.push({ kind: 'heal', x: room.cx - 18, y: room.cy, val: 34 });
-    this.pickups.push({ kind: 'xp', x: room.cx + 18, y: room.cy, val: 36, shards: 4 });
+    this.pickups.push({ kind: 'heal', x: room.cx - 18, y: room.cy, val: 32 });
+    this.pickups.push({ kind: 'xp', x: room.cx + 18, y: room.cy, val: 34, shards: 4 });
     this._syncHud();
   }
 
@@ -998,7 +1167,6 @@ export class GameEngine {
     const margin = 52;
     let zx = room.cx;
     let zy = room.cy;
-    // Pick a spawn spot along room perimeter away from nearest hero
     for (let tries = 0; tries < 8; tries++) {
       const rx = room.x1 + margin + Math.random() * (room.w - margin * 2);
       const ry = room.y1 + margin + Math.random() * (room.h - margin * 2);
@@ -1007,20 +1175,27 @@ export class GameEngine {
       zy = ry;
       if (dist(rx, ry, nearP.x, nearP.y) >= 165) break;
     }
-    this._spawnZombie(typeId, zx, zy, this._floorDiffMult(), isElite || Math.random() < 0.06);
+    const eliteChance = 0.06 + Math.min(0.12, (room.depth || 1) * 0.015);
+    this._spawnZombie(typeId, zx, zy, this._roomDiffScale(room), isElite || Math.random() < eliteChance);
   }
 
   _spawnZombie(typeId, x, y, waveScale = 1, isElite = false, isHuntTarget = false) {
     const cfg = ZOMBIE_TYPES[typeId] || ZOMBIE_TYPES.walker;
-    const frenzyHpMod = (this.missionType === 'FRENZY' && !isElite) ? 0.65 : 1.0;
-    const eliteMult = isElite ? 2.5 : 1.0;
+    const frenzyHpMod = (this.missionType === 'FRENZY' && !isElite) ? 0.68 : 1.0;
+    const eliteMult = isElite ? 2.65 : 1.0;
     const diff = (this.stage.diffScale || 1) * waveScale;
     const hpMult = diff * this._coopHpMult() * frenzyHpMod * eliteMult;
+    const affixes = ['BLITZ', 'FROST', 'MOLTEN', 'BERSERK'];
+    const affix = isElite ? affixes[Math.floor(Math.random() * affixes.length)] : null;
+    const berserkSpd = affix === 'BERSERK' ? 1.18 : 1.0;
 
     this.enemies.push({
       uid: 'e_' + Math.random().toString(36).slice(2, 8),
       isBoss: false,
       isElite,
+      affix,
+      affixTimer: 1.6 + Math.random() * 1.1,
+      enraged: false,
       isHuntTarget,
       typeId: cfg.id,
       cfg,
@@ -1031,16 +1206,16 @@ export class GameEngine {
       vy: 0,
       radius: Math.round(cfg.radius * (isElite ? 1.25 : 1)),
       scale: Number((cfg.scale * (isElite ? 1.3 : 1)).toFixed(2)),
-      maxHp: Math.max(12, Math.round(cfg.hp * hpMult)),
-      hp: Math.max(12, Math.round(cfg.hp * hpMult)),
-      atk: Math.round(cfg.atk * Math.sqrt(diff) * this._coopAtkMult() * (isElite ? 1.25 : 1)),
-      speed: cfg.speed * (1 + Math.min(0.4, (diff - 1) * 0.1)) * (isElite ? 1.12 : 1),
-      xp: Math.round(cfg.xp * (1 + (diff - 1) * 0.35) * (isElite ? 2.8 : 1)),
+      maxHp: Math.max(14, Math.round(cfg.hp * hpMult)),
+      hp: Math.max(14, Math.round(cfg.hp * hpMult)),
+      atk: Math.round(cfg.atk * Math.pow(diff, 0.58) * this._coopAtkMult() * (isElite ? 1.28 : 1)),
+      speed: cfg.speed * (1 + Math.min(0.48, (diff - 1) * 0.11)) * (isElite ? 1.14 : 1) * berserkSpd,
+      xp: Math.round(cfg.xp * (1 + (diff - 1) * 0.25) * (isElite ? 2.6 : 1)),
       shards: cfg.shards * (isElite ? 4 : 1),
-      knockResist: isElite ? 0.55 : (cfg.knockResist || 0),
+      knockResist: isElite ? 0.6 : (cfg.knockResist || 0),
       ranged: !!cfg.ranged,
       explodes: !!cfg.explodes,
-      shootTimer: 1.4 + Math.random() * 1.4,
+      shootTimer: 1.3 + Math.random() * 1.2,
       fuseTimer: 0,
       fusing: false,
       slowTimer: 0,
@@ -1077,12 +1252,12 @@ export class GameEngine {
       scale: cfg.scale,
       maxHp: Math.round(cfg.hp * hpMult),
       hp: Math.round(cfg.hp * hpMult),
-      atk: Math.round(cfg.atk * Math.sqrt(diff) * this._coopAtkMult()),
-      speed: cfg.speed,
-      xp: Math.round(cfg.xp * (1 + (diff - 1) * 0.3)),
+      atk: Math.round(cfg.atk * Math.pow(diff, 0.58) * this._coopAtkMult()),
+      speed: cfg.speed * (1 + Math.min(0.28, (diff - 1) * 0.06)),
+      xp: Math.round(cfg.xp * (1 + (diff - 1) * 0.25)),
       shards: cfg.shards,
       knockResist: 0.85,
-      actionTimer: 1.8,
+      actionTimer: 1.6,
       chargeTimer: 0,
       chargeVx: 0,
       chargeVy: 0,
@@ -1183,10 +1358,12 @@ export class GameEngine {
   }
 
   _applyUpgradeToHero(p, upg) {
-    p.upgradeStacks[upg.id] = (p.upgradeStacks[upg.id] || 0) + 1;
+    const cur = p.upgradeStacks[upg.id] || 0;
+    if (cur >= MAX_SKILL_STACK) return `${upg.icon} ${upg.title} MAX`;
+    p.upgradeStacks[upg.id] = cur + 1;
     upg.apply(p, this);
     const stack = p.upgradeStacks[upg.id];
-    if (stack === 3 && upg.evolveTitle) {
+    if (stack === MAX_SKILL_STACK && upg.evolveTitle) {
       this.sound.playUlti();
       this._spawnBurst(p.x, p.y, '#fde047', 24);
       this.addFloatText(p.x, p.y - 46, `EVOLUSI: ${upg.evolveTitle}!`, '#fde047', 17);
@@ -1201,7 +1378,7 @@ export class GameEngine {
     this.upgradeAutoTimer = 0;
 
     const label = this._applyUpgradeToHero(this.player, upg);
-    this.appliedBuffLabels.push(label);
+    this.pushBuffToast(label, 3.2);
     this.pendingLevelUps = Math.max(0, this.pendingLevelUps - 1);
     this.sound.playSkill();
     this.sound.hapticTap();
@@ -1214,9 +1391,10 @@ export class GameEngine {
       this.cb.onSendUpgradeChoice?.(upg.id);
     }
 
-    if (this.pendingLevelUps > 0) {
+    if (this.pendingLevelUps > 0 && this._getAvailableUpgrades(this.player).length > 0) {
       this._promptLevelUp();
     } else {
+      this.pendingLevelUps = 0;
       this.cb.onHideUpgradeBar?.();
       this._syncHud();
     }
@@ -1225,7 +1403,14 @@ export class GameEngine {
   _promptLevelUp() {
     // 100% NON-BLOCKING: game never pauses or steals joystick control!
     this.upgrading = false;
-    const pool = [...UPGRADES];
+    const pool = [...this._getAvailableUpgrades(this.player)];
+    if (pool.length === 0) {
+      this.pendingLevelUps = 0;
+      this.activeUpgradeChoices = null;
+      this.cb.onHideUpgradeBar?.();
+      this._syncHud();
+      return;
+    }
     for (let i = pool.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [pool[i], pool[j]] = [pool[j], pool[i]];
@@ -1242,6 +1427,10 @@ export class GameEngine {
 
   gainXp(rawXp, who = this.player) {
     if (!who || rawXp <= 0) return;
+    if (who.level >= MAX_RUN_LEVEL) {
+      who.xp = who.xpToNext;
+      return;
+    }
     // XP per pemain (tidak dibagi rata). Pemain yang tertinggal dapat bonus kejar (maks 2x),
     // pemain yang unggul >=3 level dari rekan terendah dapat XP dikurangi agar level tetap seimbang.
     const lvls = this.players.map((p) => p.level);
@@ -1253,20 +1442,24 @@ export class GameEngine {
     who.xp += amount;
 
     let leveledCount = 0;
-    while (who.xp >= who.xpToNext && who.level < 999) {
+    while (who.xp >= who.xpToNext && who.level < MAX_RUN_LEVEL) {
       who.xp -= who.xpToNext;
       who.level += 1;
       who.xpToNext = calcXpRequired(who.level);
       leveledCount += 1;
     }
+    if (who.level >= MAX_RUN_LEVEL) {
+      who.xp = who.xpToNext;
+    }
 
     if (leveledCount > 0) {
-      who.maxHp += 12 * leveledCount;
-      who.hp = Math.min(who.maxHp, who.hp + Math.round(who.maxHp * 0.22));
-      who.baseAtkBonus += 3 * leveledCount;
+      who.maxHp += 10 * leveledCount;
+      who.hp = Math.min(who.maxHp, who.hp + Math.round(who.maxHp * 0.18));
+      who.baseAtkBonus += 2 * leveledCount;
       who.invulnTimer = Math.max(who.invulnTimer, 0.55);
       this.sound.playLevelUp?.();
-      this.addFloatText(who.x, who.y - 36, `${this.isCoop ? who.name + ' ' : ''}LEVEL UP! LV. ${who.level}`, '#fde047', 17);
+      const maxTag = who.level >= MAX_RUN_LEVEL ? ' (MAX!)' : '';
+      this.addFloatText(who.x, who.y - 36, `${this.isCoop ? who.name + ' ' : ''}LEVEL UP! LV. ${who.level}${maxTag}`, '#fde047', 17);
       this._spawnBurst(who.x, who.y, '#c084fc', 18);
       for (const e of this.enemies) {
         if (e.hp > 0 && dist(who.x, who.y, e.x, e.y) < 125) {
@@ -1275,8 +1468,8 @@ export class GameEngine {
           e.vy += Math.sin(a) * 180;
         }
       }
-      // Pilihan upgrade hanya untuk pemain lokal; teman lain memilih di perangkat masing-masing
-      if (who === this.player) {
+      // Pilihan upgrade hanya untuk pemain lokal; dibatasi MAX_SKILL_SLOTS (5) x MAX_SKILL_STACK (3)
+      if (who === this.player && this._getAvailableUpgrades(this.player).length > 0) {
         this.pendingLevelUps += leveledCount;
         if (!this.activeUpgradeChoices) this._promptLevelUp();
       }
@@ -1424,7 +1617,7 @@ export class GameEngine {
         lp.hue = sp.hue || 0;
         lp.slot = sp.slot || 0;
 
-        if (lp.id === this.selfPlayerId && sp.level > prevLv) {
+        if (lp.id === this.selfPlayerId && sp.level > prevLv && this._getAvailableUpgrades(lp).length > 0) {
           this.pendingLevelUps += (sp.level - prevLv);
           this.sound.playLevelUp();
           if (!this.activeUpgradeChoices) this._promptLevelUp();
@@ -1436,6 +1629,7 @@ export class GameEngine {
     this.enemies = (snap.enemies || []).map((se) => ({
       isBoss: se.b,
       isElite: se.el,
+      affix: se.af || null,
       enraged: se.en,
       sprite: se.s,
       name: se.n || '',
@@ -1477,6 +1671,12 @@ export class GameEngine {
       x: s.x, y: s.y, angle: s.a, arcHalf: s.ah, radius: s.r, color: s.c, life: 0.1, maxLife: 0.15,
     }));
     this.pings = snap.pg || [];
+    if (Array.isArray(snap.tr) && this.traps.length === snap.tr.length) {
+      const trStates = ['SAFE', 'WARN', 'ACTIVE'];
+      snap.tr.forEach((code, idx) => {
+        this.traps[idx].state = trStates[code] || 'SAFE';
+      });
+    }
     if (Array.isArray(snap.gates) && this.gateRows.length === snap.gates.length) {
       snap.gates.forEach((g, idx) => {
         this.gateRows[idx].triggered = g.t;
@@ -1531,6 +1731,7 @@ export class GameEngine {
       enemies: this.enemies.map((e) => ({
         b: e.isBoss,
         el: e.isElite,
+        af: e.affix || undefined,
         en: e.enraged,
         s: e.sprite,
         n: e.isBoss ? e.name : undefined,
@@ -1566,6 +1767,7 @@ export class GameEngine {
       })),
       souls: this.shadowSouls.map((s) => ({ x: Math.round(s.x), y: Math.round(s.y), life: Number(s.life.toFixed(1)) })),
       pg: this.pings.map((g) => ({ x: Math.round(g.x), y: Math.round(g.y), name: g.name, text: g.text, color: g.color, life: Number(g.life.toFixed(1)) })),
+      tr: this.traps.map((t) => (t.state === 'ACTIVE' ? 2 : t.state === 'WARN' ? 1 : 0)),
       gates: this.gateRows.map((r) => ({ t: r.triggered, lv: r.left.val, rv: r.right.val })),
     };
   }
@@ -1702,15 +1904,52 @@ export class GameEngine {
           const cost = Math.floor(heroInside.hp * 0.15);
           heroInside.hp = Math.max(15, heroInside.hp - cost);
           this._addShards(heroInside, 12);
-          const bonusUpg = UPGRADES[Math.floor(Math.random() * UPGRADES.length)];
-          const lbl = this._applyUpgradeToHero(heroInside, bonusUpg);
-          if (heroInside === this.player) this.appliedBuffLabels.push(lbl);
+          const avail = this._getAvailableUpgrades(heroInside);
+          let lbl = '⚔️ BERKAH DARAH +15% ATK';
+          if (avail.length > 0) {
+            const bonusUpg = avail[Math.floor(Math.random() * avail.length)];
+            lbl = this._applyUpgradeToHero(heroInside, bonusUpg);
+          } else {
+            heroInside.atkMult += 0.15;
+            heroInside.hp = Math.min(heroInside.maxHp, heroInside.hp + 35);
+          }
+          if (heroInside === this.player) {
+            this.pushBuffToast(lbl, 3.2);
+          }
           this.sound.playUlti();
           this._spawnBurst(this.shrine.x, this.shrine.y, '#ef4444', 24);
           this.addFloatText(this.shrine.x, this.shrine.y - 30, `⛩️ KONTRAK DARAH: ${lbl} +◆12!`, '#fde047', 15);
         }
       } else {
         this.shrine.charge = Math.max(0, this.shrine.charge - dt * 0.3);
+      }
+    }
+
+    // Floor Rune Spike Traps (SAFE -> WARN -> ACTIVE!)
+    if (this.timeStopTimer <= 0) {
+      for (const tr of this.traps) {
+        tr.timer = (tr.timer + dt) % 3.6;
+        if (tr.hitCd > 0) tr.hitCd -= dt;
+        tr.state = tr.timer < 2.0 ? 'SAFE' : tr.timer < 2.85 ? 'WARN' : 'ACTIVE';
+        if (tr.state === 'ACTIVE') {
+          const pDmg = Math.max(10, Math.round(16 * Math.sqrt(this.stage.diffScale || 1) * Math.sqrt(this._floorDiffMult())));
+          for (const p of this.players) {
+            if (!p.downed && dist(p.x, p.y, tr.x, tr.y) <= tr.radius + p.radius * 0.45) {
+              this._damagePlayer(p, pDmg);
+            }
+          }
+          if (tr.hitCd <= 0) {
+            let hitAnyEnemy = false;
+            const eDmg = Math.round(68 * (this.stage.diffScale || 1) * this._floorDiffMult());
+            for (const e of this.enemies) {
+              if (e.hp > 0 && !e.isBoss && dist(e.x, e.y, tr.x, tr.y) <= tr.radius + e.radius * 0.5) {
+                this._damageEnemy(e, eDmg, false, 0, 0, this.player, true);
+                hitAnyEnemy = true;
+              }
+            }
+            if (hitAnyEnemy) tr.hitCd = 0.45;
+          }
+        }
       }
     }
 
@@ -1974,7 +2213,7 @@ export class GameEngine {
         txt = `XP ${gate.val >= 0 ? '+' : ''}${gate.val}%`;
       }
     }
-    this.appliedBuffLabels.push(txt);
+    this.pushBuffToast(txt, 3.2);
     this.addFloatText(this.player.x, this.player.y - 32, txt, pos ? '#4ade80' : '#f87171', 16);
     this._spawnBurst(this.player.x, this.player.y, pos ? '#4ade80' : '#ef4444', 14);
   }
@@ -2819,6 +3058,48 @@ export class GameEngine {
         e.y += (dy / d) * e.speed * spdMult * dt;
       }
 
+      // Elite Mutator Combat Abilities (BLITZ / FROST / MOLTEN / BERSERK)
+      if (e.isElite && e.affix) {
+        if (e.affix === 'BERSERK' && !e.enraged && e.hp <= e.maxHp * 0.6) {
+          e.enraged = true;
+          e.atk = Math.round(e.atk * 1.22);
+          this._spawnBurst(e.x, e.y, '#ef4444', 14);
+          this.addFloatText(e.x, e.y - 34, '🩸 ELITE AMUK!', '#ef4444', 13);
+        } else if (e.affix !== 'BERSERK') {
+          e.affixTimer = (e.affixTimer ?? 2.2) - dt;
+          if (e.affixTimer <= 0 && d < 370) {
+            if (e.affix === 'BLITZ') {
+              e.affixTimer = 2.5;
+              e.vx += (dx / d) * 355;
+              e.vy += (dy / d) * 355;
+              this._spawnBurst(e.x, e.y, '#38bdf8', 8);
+            } else if (e.affix === 'FROST') {
+              e.affixTimer = 3.1;
+              for (let k = 0; k < 6; k++) {
+                const a = (k / 6) * Math.PI * 2 + this.time;
+                this.enemyProjectiles.push({
+                  x: e.x, y: e.y,
+                  vx: Math.cos(a) * 195, vy: Math.sin(a) * 195,
+                  radius: 7, dmg: Math.round(e.atk * 0.9), color: '#38bdf8', life: 2.1,
+                });
+              }
+            } else if (e.affix === 'MOLTEN') {
+              e.affixTimer = 3.3;
+              this.telegraphs.push({
+                friendly: false,
+                x: nearestHero.x,
+                y: nearestHero.y,
+                radius: 62,
+                timer: 0.9,
+                maxTimer: 0.9,
+                dmg: e.atk,
+                color: '#f97316',
+              });
+            }
+          }
+        }
+      }
+
       for (let j = i - 1; j >= Math.max(0, i - 10); j--) {
         const o = this.enemies[j];
         if (!o || o.hp <= 0) continue;
@@ -3080,6 +3361,18 @@ export class GameEngine {
 
       if (e.isElite) {
         this.sound.hapticImpact();
+        if (e.affix === 'MOLTEN') {
+          this.telegraphs.push({
+            friendly: false,
+            x: e.x,
+            y: e.y,
+            radius: 74,
+            timer: 0.78,
+            maxTimer: 0.78,
+            dmg: Math.round(e.atk * 1.15),
+            color: '#f97316',
+          });
+        }
         const shadowMap = {
           brute: { sp: 'shadow_brute', lbl: 'ZIRAH', heavy: true },
           spitter: { sp: 'shadow_spitter', lbl: 'PENYEMBUR', heavy: false },
@@ -3232,6 +3525,10 @@ export class GameEngine {
       this.pings[i].life -= dt;
       if (this.pings[i].life <= 0) this.pings.splice(i, 1);
     }
+    for (let i = this.buffToasts.length - 1; i >= 0; i--) {
+      this.buffToasts[i].life -= dt;
+      if (this.buffToasts[i].life <= 0) this.buffToasts.splice(i, 1);
+    }
   }
 
   _finishStage(victory) {
@@ -3272,21 +3569,25 @@ export class GameEngine {
     if (!this.player) return;
     const coopTag = this.isCoop ? ` [CO-OP ${this.players.length}P]` : '';
     const curRoom = this.rooms[this.currentRoomId] || this.rooms[0];
-    const clearedCombat = this.rooms.filter((r) => (r.kind === 'COMBAT_A' || r.kind === 'COMBAT_B' || r.kind === 'BOSS') && r.state === 'CLEARED').length;
+    const combatNodes = this.rooms.filter((r) => r.kind === 'COMBAT_A' || r.kind === 'COMBAT_B' || r.kind === 'BOSS');
+    const totalCombat = Math.max(1, combatNodes.length);
+    const clearedCombat = combatNodes.filter((r) => r.state === 'CLEARED').length;
 
     let phaseTitle = '';
     let objective = '';
 
     if (this.mode === 'story') {
-      phaseTitle = `${this.stage.num} • ${curRoom?.label || 'LABIRIN'} (${clearedCombat}/3)${coopTag}`;
+      phaseTitle = `${this.stage.num} • ${curRoom?.label || 'LABIRIN'} (${clearedCombat}/${totalCombat})${coopTag}`;
     } else {
-      phaseTitle = `LABIRIN LANTAI ${this.dungeonFloor} • ${curRoom?.label || 'AULA'}${coopTag}`;
+      phaseTitle = `LANTAI ${this.dungeonFloor} • ${curRoom?.label || 'AULA'} (${clearedCombat}/${totalCombat})${coopTag}`;
     }
+
+    const nextUnvisited = this.rooms.find((r) => (r.kind === 'COMBAT_A' || r.kind === 'COMBAT_B') && r.state === 'UNVISITED');
 
     if (this.timeStopTimer > 0) {
       objective = `⏳ WAKTU BEKU (${this.timeStopTimer.toFixed(1)}d)! Serang musuh bebas!`;
     } else if (this.floorPortal) {
-      objective = `🌀 Masuki Portal Emas di Ruang Bos menuju Lantai ${this.dungeonFloor + 1}!`;
+      objective = `🌀 Masuki Portal Emas di Ruang Bos menuju Lantai ${this.dungeonFloor + 1} (Labirin Makin Panjang)!`;
     } else if (this.activeBoss) {
       objective = `💀 Kalahkan ${this.activeBoss.name}${this.activeBoss.enraged ? ' (FASE 2!)' : ''}!`;
     } else if (this.lockedRoomId >= 0) {
@@ -3296,14 +3597,14 @@ export class GameEngine {
       } else if (lr?.kind === 'COMBAT_B' && this.missionType === 'HUNT') {
         objective = `👑 Buru Jenderal Elite: ${this.elitesHunted}/${this.elitesToHunt} • Injak jiwa ungu (◐)!`;
       } else {
-        objective = `🔒 Gerbang Terkunci! Bersihkan ruangan (${this.enemies.length + this.waveRemainingToSpawn} musuh tersisa)`;
+        objective = `🔒 Gerbang Terkunci! Bersihkan ${lr?.label || 'ruangan'} (${this.enemies.length + this.waveRemainingToSpawn} musuh)`;
       }
     } else if (this.rooms[1]?.state === 'UNVISITED') {
       objective = '🧭 Maju lewat koridor utara, tembak Gerbang Penguat & masuki Ruang Penjaga!';
-    } else if (this.rooms[3]?.state === 'UNVISITED') {
-      objective = '🧭 Cek Ruang Pusaka (★) di samping atau lanjut ke Ruang Misi!';
+    } else if (nextUnvisited) {
+      objective = `🧭 Jelajahi labirin menuju ${nextUnvisited.label} (cek Ruang Pusaka di peta)!`;
     } else {
-      objective = '💀 Gerbang Segel Terbuka! Masuki Ruang Takhta Bos!';
+      objective = '💀 Gerbang Segel Terbuka! Masuki Ruang Takhta Bos di ujung utara!';
     }
 
     this.cb.onHudUpdate({
@@ -3311,7 +3612,7 @@ export class GameEngine {
       shards: this.player.shards,
       phaseTitle,
       objective,
-      buffs: this.appliedBuffLabels.slice(-4),
+      buffs: this.buffToasts.map((b) => b.text),
       isCoop: this.isCoop,
       party: this.isCoop ? this.players.map((p) => ({
         id: p.id,
@@ -3361,6 +3662,45 @@ export class GameEngine {
         ctx.fill();
         ctx.strokeStyle = '#fde047';
         ctx.lineWidth = 2.5;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Floor Rune Spike Traps
+    for (const tr of this.traps) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(tr.x, tr.y, tr.radius, 0, Math.PI * 2);
+      if (tr.state === 'ACTIVE') {
+        ctx.fillStyle = 'rgba(220, 38, 38, 0.42)';
+        ctx.fill();
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        // Sharp iron spike triangles
+        ctx.fillStyle = '#e2e8f0';
+        const pts = [[-14, -8], [14, -8], [0, -18], [-14, 12], [14, 12], [0, 4]];
+        for (const [ox, oy] of pts) {
+          ctx.beginPath();
+          ctx.moveTo(tr.x + ox - 5, tr.y + oy + 6);
+          ctx.lineTo(tr.x + ox + 5, tr.y + oy + 6);
+          ctx.lineTo(tr.x + ox, tr.y + oy - 9);
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (tr.state === 'WARN') {
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+        ctx.fill();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.52)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+        ctx.lineWidth = 1.5;
         ctx.stroke();
       }
       ctx.restore();
@@ -3561,10 +3901,12 @@ export class GameEngine {
       }
     }
 
-    // Enemies, Crowned Elites, & 2-Phase Bosses
+    // Enemies, Mutated Crowned Elites, & 2-Phase Bosses
+    const affixColor = { BLITZ: '#38bdf8', FROST: '#7dd3fc', MOLTEN: '#f97316', BERSERK: '#ef4444' };
+    const affixBadge = { BLITZ: '⚡', FROST: '❄️', MOLTEN: '🔥', BERSERK: '🩸' };
     for (const e of this.enemies) {
       if (e.isElite || e.enraged) {
-        ctx.strokeStyle = e.enraged ? '#ef4444' : '#fde047';
+        ctx.strokeStyle = e.enraged ? '#ef4444' : (affixColor[e.affix] || '#fde047');
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(e.x, e.y, e.radius + 5, 0, Math.PI * 2);
@@ -3572,9 +3914,9 @@ export class GameEngine {
       }
       this.sprites.draw(ctx, e.sprite, e.x, e.y, e.scale, e.flipX, e.animTime, e.hurtFlash > 0);
       if (e.isElite) {
-        ctx.font = '13px sans-serif';
+        ctx.font = '12px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText('👑', e.x, e.y - e.radius - 14);
+        ctx.fillText(`👑${affixBadge[e.affix] || ''}`, e.x, e.y - e.radius - 14);
       }
       if (!e.isBoss && (e.hp < e.maxHp || e.isElite)) {
         const bw = e.isElite ? 36 : 28;
@@ -3907,11 +4249,12 @@ export class GameEngine {
     }
 
     // 4. Soul Knight Locking Iron Gate Bars!
-    // Drawn across doorways of any LOCKED combat room, AND across Boss Gate before Room 3 is cleared!
+    // Drawn across doorways of any LOCKED combat room, AND across Boss Gate before Pre-Boss Room is cleared!
     for (const c of this.corridors) {
       const rFrom = this.rooms[c.from];
       const rTo = this.rooms[c.to];
-      const isBossSeal = c.bossGate && rFrom?.state !== 'CLEARED';
+      if (!rFrom || !rTo) continue;
+      const isBossSeal = c.bossGate && rFrom.state !== 'CLEARED';
       const lockedRoom = this.lockedRoomId >= 0 ? this.rooms[this.lockedRoomId] : null;
       const touchesLocked = lockedRoom && (c.from === lockedRoom.id || c.to === lockedRoom.id);
 
@@ -3920,9 +4263,11 @@ export class GameEngine {
       ctx.save();
       const gateColor = isBossSeal ? '#facc15' : '#ef4444';
       if (c.orient === 'V') {
+        const northR = rFrom.cy < rTo.cy ? rFrom : rTo;
+        const southR = rFrom.cy < rTo.cy ? rTo : rFrom;
         const gy = touchesLocked
-          ? (lockedRoom.id === c.to ? lockedRoom.y2 - 4 : lockedRoom.y1 + 4)
-          : rFrom.y1 - 6;
+          ? (lockedRoom.id === northR.id ? northR.y2 - 4 : southR.y1 + 4)
+          : southR.y1 - 6;
         ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
         ctx.fillRect(c.x1, gy - 8, c.x2 - c.x1, 16);
         ctx.strokeStyle = gateColor;
@@ -3934,8 +4279,10 @@ export class GameEngine {
           ctx.fillRect(bx, gy - 10, 6, 20);
         }
       } else {
-        const gx = lockedRoom
-          ? (lockedRoom.x1 > (c.x1 + c.x2) / 2 ? lockedRoom.x1 + 4 : lockedRoom.x2 - 4)
+        const westR = rFrom.cx < rTo.cx ? rFrom : rTo;
+        const eastR = rFrom.cx < rTo.cx ? rTo : rFrom;
+        const gx = touchesLocked
+          ? (lockedRoom.id === eastR.id ? eastR.x1 + 4 : westR.x2 - 4)
           : (c.x1 + c.x2) / 2;
         ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
         ctx.fillRect(gx - 8, c.y1, 16, c.y2 - c.y1);
