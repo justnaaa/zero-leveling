@@ -114,6 +114,8 @@ export class GameEngine {
     this.traps = [];
     this.swings = [];
     this.merchants = [];
+    this.bossCrystals = [];
+    this.bossCrystalTimer = 0;
     this.shrine = null;
     this.soulCore = null;
     this.shadowSouls = [];
@@ -335,6 +337,8 @@ export class GameEngine {
     this.traps = [];
     this.swings = [];
     this.merchants = [];
+    this.bossCrystals = [];
+    this.bossCrystalTimer = 0;
     this.shrine = null;
     this.soulCore = null;
     this.floorPortal = null;
@@ -629,6 +633,7 @@ export class GameEngine {
     this.enemyProjectiles = [];
     this.telegraphs = [];
     this.shadowSouls = [];
+    this.bossCrystals = [];
 
     const { rooms, corridors, gateAnchors } = this._buildDungeonGeometry(this.stageIndex, floorNum);
     this.rooms = rooms;
@@ -1229,10 +1234,15 @@ export class GameEngine {
       const bossId = this.mode === 'story'
         ? this.stage.bossId
         : bossKeys[(this.stageIndex + this.dungeonFloor - 1) % bossKeys.length];
-      this._spawnStageBossInRoom(bossId, room, rmScale);
-      this.waveRemainingToSpawn = Math.round((4 + Math.floor((room.depth || 3) / 2)) * coopScale);
+      // Opsi 3 (Ringan): pangkas sedikit pengali ganda depth/level (~15%) agar tetap menantang tapi tidak terlalu alot
+      const bossScale = this._floorDiffMult()
+        * (1 + (this._levelDiffMult() - 1) * 0.55)
+        * (1 + Math.max(0, (room.depth || 1) - 1) * 0.04)
+        * 0.88;
+      this._spawnStageBossInRoom(bossId, room, bossScale);
+      this.waveRemainingToSpawn = Math.round((3 + Math.floor((room.depth || 3) / 3)) * coopScale);
       this.currentWaveMix = this.stage.waves[1]?.mix || ['runner', 'walker'];
-      this.spawnTimer = 1.1;
+      this.spawnTimer = 1.4;
     }
     this._syncHud();
   }
@@ -1352,15 +1362,21 @@ export class GameEngine {
       scale: cfg.scale,
       maxHp: Math.round(cfg.hp * hpMult),
       hp: Math.round(cfg.hp * hpMult),
-      atk: Math.round(cfg.atk * Math.pow(diff, 0.58) * this._coopAtkMult()),
-      speed: cfg.speed * (1 + Math.min(0.28, (diff - 1) * 0.06)),
+      atk: Math.round(cfg.atk * Math.pow(diff, 0.55) * this._coopAtkMult()),
+      speed: cfg.speed * 0.78 * (1 + Math.min(0.14, (diff - 1) * 0.03)),
       xp: Math.round(cfg.xp * (1 + (diff - 1) * 0.25)),
       shards: cfg.shards,
       knockResist: 0.85,
-      actionTimer: 1.6,
+      actionTimer: 2.0,
+      windupTimer: 0,
+      windupMax: 0.68,
+      windupAngle: 0,
       chargeTimer: 0,
       chargeVx: 0,
       chargeVy: 0,
+      exhaustTimer: 0,
+      stunTimer: 0,
+      castStep: 0,
       slowTimer: 0,
       hurtFlash: 0,
       flipX: false,
@@ -1368,6 +1384,13 @@ export class GameEngine {
     };
     this.enemies.push(boss);
     this.activeBoss = boss;
+    // Spawn 2 Tactical Seal Crystals in Boss Chamber (destroy to stun Boss 2.5s & drop HP!)
+    const crHp = Math.max(30, Math.round(44 * Math.sqrt(this.stage.diffScale || 1)));
+    this.bossCrystals = [
+      { x: room.cx, y: room.cy - 155, hp: crHp, maxHp: crHp, radius: 22, flash: 0 },
+      { x: room.cx, y: room.cy + 155, hp: crHp, maxHp: crHp, radius: 22, flash: 0 },
+    ];
+    this.bossCrystalTimer = 12.5;
     this.shake = 10;
     this.addFloatText(bx, by - 45, `⚠️ ${cfg.name}!`, '#ef4444', 18);
     this.cb.onBossUpdate(boss);
@@ -1798,6 +1821,11 @@ export class GameEngine {
       maxHp: se.mhp,
       flipX: se.fx,
       hurtFlash: se.hf ? 0.08 : 0,
+      stunTimer: se.st || 0,
+      exhaustTimer: se.ex || 0,
+      windupTimer: se.wu || 0,
+      windupMax: 0.68,
+      windupAngle: se.wa || 0,
       animTime: this.time,
     }));
 
@@ -1826,6 +1854,7 @@ export class GameEngine {
     this.pickups = snap.pickups || [];
     this.crates = snap.crates || [];
     this.barrels = snap.barrels || [];
+    this.bossCrystals = (snap.bc || []).map((c) => ({ x: c[0], y: c[1], hp: c[2], maxHp: c[3], radius: 22, flash: 0 }));
     this.shadowSouls = snap.souls || [];
     this.shrine = snap.shrine || null;
     this.soulCore = snap.core ? { ...snap.core, radius: 30 } : null;
@@ -1925,6 +1954,10 @@ export class GameEngine {
         mhp: e.maxHp,
         fx: e.flipX,
         hf: e.hurtFlash > 0,
+        st: e.isBoss && e.stunTimer > 0 ? Number(e.stunTimer.toFixed(1)) : undefined,
+        ex: e.isBoss && e.exhaustTimer > 0 ? Number(e.exhaustTimer.toFixed(1)) : undefined,
+        wu: e.isBoss && e.windupTimer > 0 ? Number(e.windupTimer.toFixed(2)) : undefined,
+        wa: e.isBoss && e.windupTimer > 0 ? Number(e.windupAngle.toFixed(2)) : undefined,
       })),
       allies: this.allies.map((a) => ({
         s: a.sprite,
@@ -1953,6 +1986,7 @@ export class GameEngine {
       })),
       crates: this.crates.map((c) => ({ x: c.x, y: c.y, hp: c.hp })),
       barrels: this.barrels.map((b) => ({ x: Math.round(b.x), y: Math.round(b.y) })),
+      bc: this.bossCrystals.map((c) => [Math.round(c.x), Math.round(c.y), Math.round(c.hp), Math.round(c.maxHp)]),
       tgs: this.telegraphs.slice(0, 12).map((t) => ({
         f: !!t.friendly, x: Math.round(t.x), y: Math.round(t.y), r: t.radius, tm: Number(t.timer.toFixed(2)), mt: t.maxTimer, c: t.color,
       })),
@@ -2085,6 +2119,36 @@ export class GameEngine {
     }
     for (const b of this.barrels) {
       if (b.flash > 0) b.flash -= dt;
+    }
+    for (const cr of this.bossCrystals) {
+      if (cr.flash > 0) cr.flash -= dt;
+    }
+    // Respawn Boss Seal Crystal periodically while Boss is active so tactical stun mechanic stays available!
+    if (this.activeBoss && this.activeBoss.hp > 0 && this.lockedRoomId >= 0) {
+      if (this.bossCrystals.length < 2) {
+        this.bossCrystalTimer -= dt;
+        if (this.bossCrystalTimer <= 0) {
+          this.bossCrystalTimer = 13.0;
+          const br = this.rooms[this.lockedRoomId];
+          if (br && br.kind === 'BOSS') {
+            const spots = [
+              [br.cx, br.cy - 155],
+              [br.cx, br.cy + 155],
+              [br.cx - 150, br.cy + 145],
+              [br.cx + 150, br.cy + 145],
+            ];
+            const free = spots.find(([sx, sy]) => !this.bossCrystals.some((c) => dist(c.x, c.y, sx, sy) < 40));
+            if (free) {
+              const crHp = Math.max(30, Math.round(44 * Math.sqrt(this.stage.diffScale || 1)));
+              this.bossCrystals.push({ x: free[0], y: free[1], hp: crHp, maxHp: crHp, radius: 22, flash: 0 });
+              this._spawnBurst(free[0], free[1], '#38bdf8', 12);
+              this.addFloatText(free[0], free[1] - 28, '💎 SEGEL STUN MUNCUL!', '#38bdf8', 13);
+            }
+          }
+        }
+      }
+    } else if (this.bossCrystals.length > 0 && !this.activeBoss) {
+      this.bossCrystals = [];
     }
     for (let i = this.prisms.length - 1; i >= 0; i--) {
       const pr = this.prisms[i];
@@ -2362,9 +2426,17 @@ export class GameEngine {
 
     const blastDmg = Math.round(145 * (this.stage.diffScale || 1) * this._floorDiffMult());
     for (const e of this.enemies) {
-      if (e.hp > 0 && dist(barrel.x, barrel.y, e.x, e.y) <= 130 + e.radius) {
+      if (e.hp > 0 && dist(barrel.x, barrel.y, e.x, e.y) <= 135 + e.radius) {
         const a = Math.atan2(e.y - barrel.y, e.x - barrel.x);
         this._damageEnemy(e, blastDmg, true, Math.cos(a) * 280, Math.sin(a) * 280, this.player);
+        if (e.isBoss && e.hp > 0) {
+          this._stunBoss(e, 2.0, '💥 TONG MELEDAK! BOS PUSING 2d!', false);
+        }
+      }
+    }
+    for (const cr of [...this.bossCrystals]) {
+      if (cr.hp > 0 && dist(barrel.x, barrel.y, cr.x, cr.y) <= 135 + cr.radius) {
+        this._damageBossCrystal(cr, blastDmg);
       }
     }
     this.barrels = this.barrels.filter((b) => b.hp > 0);
@@ -2581,6 +2653,21 @@ export class GameEngine {
       if (e.hp <= 0) continue;
       const d = dist(p.x, p.y, e.x, e.y);
       if (d < nearestD) { nearestD = d; nearest = e; }
+    }
+    // Prioritize nearby Boss Seal Crystal if player moves close to shatter it!
+    for (const cr of this.bossCrystals) {
+      if (cr.hp > 0) {
+        const cd = dist(p.x, p.y, cr.x, cr.y);
+        if (cd < Math.min(130, nearestD)) {
+          const dx = cr.x - p.x;
+          const dy = cr.y - p.y;
+          const l = Math.hypot(dx, dy) || 1;
+          p.facingX = dx / l;
+          p.facingY = dy / l;
+          if (Math.abs(dx) > 2) p.flipX = dx < 0;
+          return { x: p.facingX, y: p.facingY };
+        }
+      }
     }
     if (nearest) {
       const dx = nearest.x - p.x;
@@ -2804,6 +2891,11 @@ export class GameEngine {
     for (const pr of this.prisms) {
       if (pr.cd <= 0 && dist(hitX, hitY, pr.x, pr.y) <= range + pr.radius) {
         this._triggerMirrorPrism(pr, p, roll.dmg);
+      }
+    }
+    for (const cr of [...this.bossCrystals]) {
+      if (cr.hp > 0 && dist(hitX, hitY, cr.x, cr.y) <= range * 0.85 + cr.radius) {
+        this._damageBossCrystal(cr, roll.dmg);
       }
     }
   }
@@ -3407,6 +3499,15 @@ export class GameEngine {
           }
         }
       }
+      if (!removed) {
+        for (const cr of [...this.bossCrystals]) {
+          if (cr.hp > 0 && dist(pr.x, pr.y, cr.x, cr.y) <= pr.radius + cr.radius) {
+            this._damageBossCrystal(cr, pr.dmg);
+            removed = true;
+            break;
+          }
+        }
+      }
       if (removed) this.projectiles.splice(i, 1);
     }
 
@@ -3480,7 +3581,8 @@ export class GameEngine {
       const dy = targetObj.y - e.y;
       const d = Math.hypot(dx, dy) || 1;
       e.flipX = dx < 0;
-      const spdMult = (e.slowTimer > 0 ? 0.5 : 1.0) * (e.enraged ? 1.25 : 1.0);
+      const bossEnrageSpd = e.isBoss ? 1.14 : 1.25;
+      const spdMult = (e.slowTimer > 0 ? 0.5 : 1.0) * (e.enraged ? bossEnrageSpd : 1.0);
 
       if (e.isBoss) {
         this._updateBossAI(e, nearestHero, dx, dy, d, spdMult, dt);
@@ -3605,112 +3707,237 @@ export class GameEngine {
         }
         if (e._coreHitCd > 0) e._coreHitCd -= dt;
 
-        for (const p of this.players) {
-          if (!p.downed && dist(e.x, e.y, p.x, p.y) <= e.radius + p.radius - 3) {
-            this._damagePlayer(p, e.atk, e);
+        // Stunned Boss cannot deal contact damage so melee heroes can punish freely!
+        if (!(e.isBoss && (e.stunTimer || 0) > 0)) {
+          for (const p of this.players) {
+            if (!p.downed && dist(e.x, e.y, p.x, p.y) <= e.radius + p.radius - 3) {
+              this._damagePlayer(p, e.atk, e);
+            }
           }
         }
       }
     }
   }
 
+  _stunBoss(b, duration = 2.5, banner = '💫 BOS PUSING!', dealChunk = true) {
+    if (!b || b.hp <= 0) return;
+    b.stunTimer = Math.max(b.stunTimer || 0, duration);
+    b.windupTimer = 0;
+    b.chargeTimer = 0;
+    b.exhaustTimer = 0;
+    b.actionTimer = Math.max(b.actionTimer, 1.8);
+    this.shake = 12;
+    this.sound.hapticHeavy?.();
+    this.sound.playUlti?.();
+    this._spawnBurst(b.x, b.y, '#fde047', 26);
+    this.addFloatText(b.x, b.y - 54, banner, '#fde047', 16);
+    // Drop guaranteed healing orb when stunning Boss!
+    this.pickups.push({
+      kind: 'heal',
+      x: b.x + (Math.random() < 0.5 ? -38 : 38),
+      y: b.y + 24,
+      val: 34,
+    });
+    if (dealChunk) {
+      const chunk = Math.max(24, Math.round(b.maxHp * 0.065));
+      this._damageEnemy(b, chunk, true, 0, 0, this.player, true);
+    }
+  }
+
+  _damageBossCrystal(cr, dmg) {
+    if (!cr || cr.hp <= 0) return;
+    cr.hp -= dmg;
+    cr.flash = 0.12;
+    this.sound.playHit?.();
+    if (cr.hp <= 0) {
+      this._spawnBurst(cr.x, cr.y, '#38bdf8', 20);
+      this.bossCrystals = this.bossCrystals.filter((item) => item.hp > 0);
+      if (this.activeBoss && this.activeBoss.hp > 0) {
+        this.lightnings.push({
+          x1: cr.x,
+          y1: cr.y,
+          x2: this.activeBoss.x,
+          y2: this.activeBoss.y,
+          life: 0.3,
+        });
+        this._stunBoss(this.activeBoss, 2.5, '💎 SEGEL PECAH! BOS PUSING 2.5d!', true);
+      }
+    }
+  }
+
   _updateBossAI(b, targetHero, dx, dy, d, spdMult, dt) {
+    // Opsi 4: Saat Bos masuk Fase 2 (50% HP), jatuhkan 2 Bola Darah + suntikkan Energi Overdrive!
     if (!b.enraged && b.hp <= b.maxHp * 0.5) {
       b.enraged = true;
+      b.windupTimer = 0;
+      b.chargeTimer = 0;
       this.shake = 12;
       this.sound.playBossWarn();
       this._spawnBurst(b.x, b.y, '#ef4444', 30);
       this.slashes.push({ x: b.x, y: b.y, angle: 0, arcHalf: Math.PI, radius: 165, color: '#ef4444', life: 0.35, maxLife: 0.35 });
-      this.addFloatText(b.x, b.y - 50, `🔥 ${b.name} MENGAMUK (FASE 2)!`, '#fde047', 18);
+      this.pickups.push(
+        { kind: 'heal', x: b.x - 46, y: b.y + 32, val: 42 },
+        { kind: 'heal', x: b.x + 46, y: b.y + 32, val: 42 }
+      );
+      for (const p of this.players) {
+        if (!p.downed) {
+          p.invulnTimer = Math.max(p.invulnTimer, 0.75);
+          if (p.overdriveTimer <= 0) {
+            p.fever = Math.min(100, p.fever + 45);
+            if (p.fever >= 100) {
+              p.fever = 0;
+              p.overdriveTimer = 8.0;
+            }
+          }
+        }
+      }
+      this.addFloatText(b.x, b.y - 52, `🔥 ${b.name} FASE 2! (+2 DARAH & ENERGI OVERDRIVE!)`, '#fde047', 16);
     }
 
+    // 1. Stunned state (from Pillar Crash, Seal Crystal, or Barrel Blast!)
+    if (b.stunTimer > 0) {
+      b.stunTimer -= dt;
+      return;
+    }
+
+    // 2. Wind-Up Telegraph before Charge (0.68s red corridor warning line!)
+    if (b.windupTimer > 0) {
+      b.windupTimer -= dt;
+      if (b.windupTimer <= 0) {
+        const a = b.windupAngle;
+        const cSpd = b.enraged ? 320 : 285;
+        b.chargeTimer = 0.44;
+        b.chargeVx = Math.cos(a) * cSpd;
+        b.chargeVy = Math.sin(a) * cSpd;
+        this.sound.playDash?.();
+        const fan = b.pattern === 'kael'
+          ? [-0.36, -0.18, 0, 0.18, 0.36]
+          : (b.enraged ? [-0.34, 0, 0.34] : [-0.24, 0, 0.24]);
+        fan.forEach((off) => {
+          this.enemyProjectiles.push({
+            x: b.x, y: b.y,
+            vx: Math.cos(a + off) * 185,
+            vy: Math.sin(a + off) * 185,
+            radius: 9, dmg: b.atk, color: '#ef4444', life: 2.3,
+          });
+        });
+      }
+      return;
+    }
+
+    // 3. Active Dash Charge + Stone Pillar Collision Stun Check!
     if (b.chargeTimer > 0) {
       b.chargeTimer -= dt;
       b.x += b.chargeVx * dt;
       b.y += b.chargeVy * dt;
+      for (const pil of this.pillars) {
+        const pd = dist(b.x, b.y, pil.x, pil.y);
+        if (pd <= b.radius + pil.radius + 9) {
+          const pushA = Math.atan2(b.y - pil.y, b.x - pil.x);
+          b.x = pil.x + Math.cos(pushA) * (b.radius + pil.radius + 6);
+          b.y = pil.y + Math.sin(pushA) * (b.radius + pil.radius + 6);
+          this._stunBoss(b, 2.5, '💫 TABRAK PILAR! BOS PUSING 2.5d!', true);
+          return;
+        }
+      }
+      if (b.chargeTimer <= 0) {
+        b.exhaustTimer = 1.5;
+        this.addFloatText(b.x, b.y - 44, '😮‍💨 BOS LELAH! SERANG!', '#86efac', 14);
+      }
       return;
     }
 
+    // 4. Exhaustion Window ("Bos Lelah" 1.5s: crawls slowly, vulnerable +25% dmg!)
+    if (b.exhaustTimer > 0) {
+      b.exhaustTimer -= dt;
+      b.x += (dx / d) * b.speed * 0.18 * spdMult * dt;
+      b.y += (dy / d) * b.speed * 0.18 * spdMult * dt;
+      return;
+    }
+
+    // Normal slowed Boss pursuit
     b.x += (dx / d) * b.speed * spdMult * dt;
     b.y += (dy / d) * b.speed * spdMult * dt;
 
-    b.actionTimer -= dt * (b.enraged ? 1.32 : 1.0);
+    b.actionTimer -= dt * (b.enraged ? 1.2 : 1.0);
     if (b.actionTimer > 0) return;
 
+    b.castStep = (b.castStep || 0) + 1;
     const baseA = Math.atan2(dy, dx);
+    const startTelegraphedCharge = (cd = 3.1) => {
+      b.actionTimer = cd;
+      b.windupMax = 0.68;
+      b.windupTimer = 0.68;
+      b.windupAngle = baseA;
+      this.addFloatText(b.x, b.y - 44, '⚠️ AWAS TERJANGAN!', '#fca5a5', 14);
+    };
+
     if (b.pattern === 'hound') {
-      b.actionTimer = 2.8;
-      b.chargeTimer = 0.36;
-      b.chargeVx = Math.cos(baseA) * (b.enraged ? 370 : 320);
-      b.chargeVy = Math.sin(baseA) * (b.enraged ? 370 : 320);
-      const angles = b.enraged ? [-0.42, -0.2, 0, 0.2, 0.42] : [-0.28, 0, 0.28];
-      angles.forEach((off) => {
-        this.enemyProjectiles.push({
-          x: b.x, y: b.y,
-          vx: Math.cos(baseA + off) * 235, vy: Math.sin(baseA + off) * 235,
-          radius: 9, dmg: b.atk, color: '#ef4444', life: 2.2,
-        });
-      });
+      startTelegraphedCharge(3.2);
+    } else if (b.pattern === 'kael') {
+      startTelegraphedCharge(2.9);
     } else if (b.pattern === 'jailer') {
-      b.actionTimer = 3.2;
+      if (b.castStep % 2 === 0) {
+        startTelegraphedCharge(3.3);
+        return;
+      }
+      b.actionTimer = 3.5;
+      b.exhaustTimer = 1.4;
       for (const p of this.players) {
         if (p.downed) continue;
         this.telegraphs.push({
           friendly: false,
           x: p.x + (Math.random() - 0.5) * 40,
           y: p.y + (Math.random() - 0.5) * 40,
-          radius: b.enraged ? 78 : 65, timer: 0.85, maxTimer: 0.85, dmg: b.atk, color: '#c084fc',
+          radius: b.enraged ? 74 : 62, timer: 0.98, maxTimer: 0.98, dmg: b.atk, color: '#c084fc',
         });
       }
-      if (this.enemies.length < 18) {
+      if (this.enemies.length < 14) {
         this._spawnZombie('runner', b.x + 45, b.y, this._floorDiffMult(), false);
       }
     } else if (b.pattern === 'korgath') {
-      b.actionTimer = 3.0;
-      const bolts = b.enraged ? 12 : 8;
+      if (b.castStep % 2 === 0) {
+        startTelegraphedCharge(3.2);
+        return;
+      }
+      b.actionTimer = 3.4;
+      b.exhaustTimer = 1.5;
+      const bolts = b.enraged ? 10 : 8;
       for (let k = 0; k < bolts; k++) {
         const a = (k / bolts) * Math.PI * 2;
         this.enemyProjectiles.push({
           x: b.x, y: b.y,
-          vx: Math.cos(a) * 215, vy: Math.sin(a) * 215,
-          radius: 10, dmg: b.atk, color: '#f97316', life: 2.1,
+          vx: Math.cos(a) * 172, vy: Math.sin(a) * 172,
+          radius: 10, dmg: b.atk, color: '#f97316', life: 2.3,
         });
       }
       this.telegraphs.push({
         friendly: false,
         x: targetHero.x, y: targetHero.y,
-        radius: 85, timer: 0.9, maxTimer: 0.9, dmg: Math.round(b.atk * 1.2), color: '#ef4444',
+        radius: 80, timer: 1.0, maxTimer: 1.0, dmg: Math.round(b.atk * 1.15), color: '#ef4444',
       });
-    } else if (b.pattern === 'kael') {
-      b.actionTimer = 2.3;
-      b.chargeTimer = 0.32;
-      b.chargeVx = Math.cos(baseA) * 375;
-      b.chargeVy = Math.sin(baseA) * 375;
-      for (let k = -2; k <= 2; k++) {
-        const a = baseA + k * 0.22;
-        this.enemyProjectiles.push({
-          x: b.x, y: b.y,
-          vx: Math.cos(a) * 255, vy: Math.sin(a) * 255,
-          radius: 9, dmg: b.atk, color: '#ef4444', life: 2.0,
-        });
-      }
     } else {
-      b.actionTimer = 2.6;
-      const count = b.enraged ? 14 : 10;
+      if (b.castStep % 3 === 0) {
+        startTelegraphedCharge(3.1);
+        return;
+      }
+      b.actionTimer = 3.2;
+      b.exhaustTimer = 1.45;
+      const count = b.enraged ? 12 : 8;
       for (let k = 0; k < count; k++) {
         const a = this.time + (k / count) * Math.PI * 2;
         this.enemyProjectiles.push({
           x: b.x, y: b.y,
-          vx: Math.cos(a) * 225, vy: Math.sin(a) * 225,
+          vx: Math.cos(a) * 178, vy: Math.sin(a) * 178,
           radius: 9, dmg: b.atk, color: '#facc15', life: 2.5,
         });
       }
-      for (let k = 0; k < 3; k++) {
+      for (let k = 0; k < 2; k++) {
         this.telegraphs.push({
           friendly: false,
           x: targetHero.x + (Math.random() - 0.5) * 170,
           y: targetHero.y + (Math.random() - 0.5) * 170,
-          radius: 70, timer: 0.85, maxTimer: 0.85, dmg: b.atk, color: '#fde047',
+          radius: 68, timer: 0.98, maxTimer: 0.98, dmg: b.atk, color: '#fde047',
         });
       }
     }
@@ -3752,6 +3979,12 @@ export class GameEngine {
 
   _damageEnemy(e, dmg, isCrit, kx, ky, attacker = this.player, fromSummonOrArc = false) {
     if (e.hp <= 0) return;
+    // Vulnerable Boss bonus damage when Stunned (+35%) or Exhausted (+25%)!
+    if (e.isBoss && !fromSummonOrArc && ((e.stunTimer || 0) > 0 || (e.exhaustTimer || 0) > 0)) {
+      const vulnMult = (e.stunTimer || 0) > 0 ? 1.35 : 1.25;
+      dmg = Math.round(dmg * vulnMult);
+      isCrit = true;
+    }
     e.hp = Math.max(0, e.hp - dmg);
     e.hurtFlash = 0.1;
     const resist = e.knockResist || 0;
@@ -4080,7 +4313,13 @@ export class GameEngine {
     } else if (this.floorPortal) {
       objective = `🌀 Masuki Portal Emas di Ruang Bos menuju Lantai ${this.dungeonFloor + 1} (Labirin Makin Panjang)!`;
     } else if (this.activeBoss) {
-      objective = `💀 Kalahkan ${this.activeBoss.name}${this.activeBoss.enraged ? ' (FASE 2!)' : ''}!`;
+      if ((this.activeBoss.stunTimer || 0) > 0) {
+        objective = `💫 BOS PUSING (${this.activeBoss.stunTimer.toFixed(1)}d)! Serang sekarang (+35% Damage)!`;
+      } else if ((this.activeBoss.exhaustTimer || 0) > 0) {
+        objective = `😮‍💨 BOS LELAH! Celah aman untuk menyerbu (+25% Damage)!`;
+      } else {
+        objective = `💀 Pancing terjang Bos ke Pilar Batu atau hancurkan 💎 Segel untuk Stun Bos!`;
+      }
     } else if (this.lockedRoomId >= 0) {
       const lr = this.rooms[this.lockedRoomId];
       if (lr?.kind === 'COMBAT_B' && this.missionType === 'DEFEND' && this.soulCore) {
@@ -4370,6 +4609,48 @@ export class GameEngine {
       ctx.fillRect(b.x - 4, b.y - 4, 8, 8);
     }
 
+    // Tactical Boss Seal Crystals (destroy to stun Boss 2.5s & drop HP!)
+    for (const cr of this.bossCrystals) {
+      const pulse = Math.sin(this.time * 7) * 3;
+      ctx.save();
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
+      ctx.beginPath();
+      ctx.arc(cr.x, cr.y, cr.radius + 7 + pulse, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = cr.flash > 0 ? '#ffffff' : '#0284c7';
+      ctx.beginPath();
+      ctx.moveTo(cr.x, cr.y - 22);
+      ctx.lineTo(cr.x + 15, cr.y);
+      ctx.lineTo(cr.x, cr.y + 22);
+      ctx.lineTo(cr.x - 15, cr.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.moveTo(cr.x, cr.y - 11);
+      ctx.lineTo(cr.x + 7, cr.y);
+      ctx.lineTo(cr.x, cr.y + 11);
+      ctx.lineTo(cr.x - 7, cr.y);
+      ctx.closePath();
+      ctx.fill();
+      if (cr.hp < cr.maxHp) {
+        ctx.fillStyle = '#090712';
+        ctx.fillRect(cr.x - 18, cr.y - 30, 36, 5);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(cr.x - 17, cr.y - 29, 34 * clamp(cr.hp / cr.maxHp, 0, 1), 3);
+      }
+      ctx.font = '900 9px "Courier New", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#000';
+      ctx.fillText('💎 STUN BOS', cr.x + 1, cr.y + 33);
+      ctx.fillStyle = '#7dd3fc';
+      ctx.fillText('💎 STUN BOS', cr.x, cr.y + 32);
+      ctx.restore();
+    }
+
     // Pedagang Labirin
     for (const m of this.merchants) {
       const near = this.player && dist(this.player.x, this.player.y, m.x, m.y) <= m.radius + 40;
@@ -4441,15 +4722,51 @@ export class GameEngine {
     const affixColor = { BLITZ: '#38bdf8', FROST: '#7dd3fc', MOLTEN: '#f97316', BERSERK: '#ef4444' };
     const affixBadge = { BLITZ: '⚡', FROST: '❄️', MOLTEN: '🔥', BERSERK: '🩸' };
     for (const e of this.enemies) {
-      if (e.isElite || e.enraged) {
-        ctx.strokeStyle = e.enraged ? '#ef4444' : (affixColor[e.affix] || '#fde047');
+      // Boss Red Dash Corridor Warning Telegraph (0.68s before charging!)
+      if (e.isBoss && (e.windupTimer || 0) > 0) {
+        const prog = 1 - clamp(e.windupTimer / (e.windupMax || 0.68), 0, 1);
+        const dashLen = 250;
+        ctx.save();
+        ctx.translate(e.x, e.y);
+        ctx.rotate(e.windupAngle || 0);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.22)';
+        ctx.fillRect(0, -e.radius * 0.85, dashLen, e.radius * 1.7);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.42)';
+        ctx.fillRect(0, -e.radius * 0.85, dashLen * prog, e.radius * 1.7);
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([7, 5]);
+        ctx.strokeRect(0, -e.radius * 0.85, dashLen, e.radius * 1.7);
+        ctx.restore();
+      }
+
+      if (e.isElite || e.enraged || (e.isBoss && ((e.stunTimer || 0) > 0 || (e.exhaustTimer || 0) > 0))) {
+        ctx.strokeStyle = (e.isBoss && (e.stunTimer || 0) > 0)
+          ? '#fde047'
+          : (e.isBoss && (e.exhaustTimer || 0) > 0)
+            ? '#4ade80'
+            : e.enraged ? '#ef4444' : (affixColor[e.affix] || '#fde047');
         ctx.lineWidth = 2.5;
         ctx.beginPath();
         ctx.arc(e.x, e.y, e.radius + 5, 0, Math.PI * 2);
         ctx.stroke();
       }
       this.sprites.draw(ctx, e.sprite, e.x, e.y, e.scale, e.flipX, e.animTime, e.hurtFlash > 0);
-      if (e.isElite) {
+      if (e.isBoss && (e.stunTimer || 0) > 0) {
+        ctx.font = '900 12px "Courier New", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#000';
+        ctx.fillText(`💫 PUSING (${e.stunTimer.toFixed(1)}d)`, e.x + 1, e.y - e.radius - 13);
+        ctx.fillStyle = '#fde047';
+        ctx.fillText(`💫 PUSING (${e.stunTimer.toFixed(1)}d)`, e.x, e.y - e.radius - 14);
+      } else if (e.isBoss && (e.exhaustTimer || 0) > 0) {
+        ctx.font = '900 11px "Courier New", monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#000';
+        ctx.fillText('😮‍💨 LELAH!', e.x + 1, e.y - e.radius - 13);
+        ctx.fillStyle = '#86efac';
+        ctx.fillText('😮‍💨 LELAH!', e.x, e.y - e.radius - 14);
+      } else if (e.isElite) {
         ctx.font = '12px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(`👑${affixBadge[e.affix] || ''}`, e.x, e.y - e.radius - 14);
