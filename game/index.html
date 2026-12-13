@@ -46,7 +46,11 @@
 
           <div class="hud-right-actions">
             <button id="btnAutoUpg" class="auto-upg-toggle" title="Otomatis pilih skill saat naik level">AUTO: OFF</button>
-            <div class="resource-box" title="Soul Shards">
+            <div class="resource-box coin-box" title="Koin Labirin (Beli Darah &amp; Buff di Toko Labirin)">
+              <span class="shard-icon">🪙</span>
+              <span id="hudCoins">0</span>
+            </div>
+            <div class="resource-box" title="Soul Shards Permanen (Bengkel Jiwa)">
               <span class="shard-icon">◆</span>
               <span id="hudShards">0</span>
             </div>
@@ -92,6 +96,9 @@
 
         <!-- ACTIVE BUFFS STRIP -->
         <div id="hudBuffStrip" class="buff-strip"></div>
+
+        <!-- TOKO PEDAGANG LABIRIN (muncul saat dekat pedagang di Ruang Pusaka) -->
+        <div id="shopPanel" class="shop-panel hidden"></div>
       </div>
 
       <!-- MOBILE / TOUCH CONTROLS -->

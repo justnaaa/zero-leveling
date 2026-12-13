@@ -261,13 +261,18 @@ img {
 .resource-box {
   background: rgba(14, 11, 28, 0.88);
   border: 2px solid var(--accent-cyan);
-  padding: 5px 9px;
+  padding: 5px 8px;
   font-weight: 900;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--accent-cyan);
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.resource-box.coin-box {
+  border-color: var(--accent-gold);
+  color: var(--accent-gold);
 }
 
 .icon-btn {
@@ -1346,3 +1351,10 @@ img {
 .loading-status { font-size: 11px; color: var(--accent-cyan); font-weight: 700; }
 .loading-tip { font-size: 10px; color: #cbd5e1; background: rgba(9,7,18,0.65); border: 1px solid #334155; padding: 6px 10px; line-height: 1.4; width: 100%; }
 @keyframes eclipsePulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 14px rgba(250,204,21,0.35); } 50% { transform: scale(1.07); box-shadow: 0 0 26px rgba(192,132,252,0.75); } }
+.shop-panel { pointer-events:auto; align-self:flex-start; display:flex; flex-wrap:wrap; align-items:center; gap:5px; background:rgba(22,14,6,0.92); border:2px solid #facc15; padding:5px 7px; margin-top:4px; max-width:96vw; }
+.shop-title { font-size:10px; font-weight:900; color:#fde047; width:100%; }
+.shop-btn { font-family:inherit; font-size:10px; font-weight:900; color:#fff; background:#14532d; border:2px solid #4ade80; padding:4px 7px; cursor:pointer; display:flex; flex-direction:column; align-items:center; line-height:1.2; }
+.shop-btn small { color:#fde047; font-size:9px; }
+.shop-btn.poor { background:#3f1d1d; border-color:#f87171; }
+.shop-btn.maxed { background:#1e293b; border-color:#64748b; opacity:0.7; }
+.shop-btn:active { transform:scale(0.94); }

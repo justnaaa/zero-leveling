@@ -106,6 +106,7 @@ class AppController {
       onHudUpdate: (info) => this.updateHud(info),
       onLevelUpPrompt: (lv, choices, stacks) => this.showLevelUpPrompt(lv, choices, stacks),
       onHideUpgradeBar: () => this.el.coopUpgradeBar?.classList.add('hidden'),
+      onShopNear: (info) => this.renderShopPanel(info),
       onUpgradeTimerTick: (sec) => {
         if (this.el.quickUpgTimer) this.el.quickUpgTimer.textContent = `Auto ${sec}d`;
       },
@@ -203,8 +204,10 @@ class AppController {
       btnAutoUpg: document.getElementById('btnAutoUpg'),
       hudStageTitle: document.getElementById('hudStageTitle'),
       hudObjective: document.getElementById('hudObjective'),
+      hudCoins: document.getElementById('hudCoins'),
       hudShards: document.getElementById('hudShards'),
       hudBuffStrip: document.getElementById('hudBuffStrip'),
+      shopPanel: document.getElementById('shopPanel'),
       btnSound: document.getElementById('btnSound'),
       btnHaptic: document.getElementById('btnHaptic'),
       relicGrid: document.getElementById('relicGrid'),
@@ -459,6 +462,12 @@ class AppController {
     });
 
     this.el.btnNextDlg.addEventListener('click', () => this._advanceDialogue());
+    this.el.shopPanel?.addEventListener('pointerdown', (e) => {
+      const b = e.target.closest('[data-shop]');
+      if (!b) return;
+      e.preventDefault();
+      this.engine.buyShopItem(b.dataset.shop);
+    });
     this.el.btnSkipDlg.addEventListener('click', () => {
       this.dialogueQueue = [];
       this._advanceDialogue();
@@ -513,6 +522,7 @@ class AppController {
 
   backToMenu(tab = 'story') {
     this.engine.stop();
+    this.renderShopPanel(null);
     this.sound.stopBgm();
     this.el.resultModal.classList.add('hidden');
     this.el.levelUpModal.classList.add('hidden');
@@ -1025,6 +1035,7 @@ class AppController {
 
     this.el.hudStageTitle.textContent = phaseTitle;
     this.el.hudObjective.textContent = objective;
+    if (this.el.hudCoins) this.el.hudCoins.textContent = `${player.coins ?? 0}`;
     this.el.hudShards.textContent = `${this.save.shards + shards}`;
 
     this._setCd(this.el.cdDash, player.dashCdTimer);
@@ -1062,6 +1073,19 @@ class AppController {
         }).join('');
       }
     }
+  }
+
+  renderShopPanel(info) {
+    const el = this.el?.shopPanel;
+    if (!el) return;
+    if (!info) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+      return;
+    }
+    el.classList.remove('hidden');
+    el.innerHTML = `<span class="shop-title">🛒 PEDAGANG LABIRIN • 🪙 ${info.coins}</span>` +
+      info.items.map((it) => `<button class="shop-btn ${it.maxed ? 'maxed' : it.affordable ? '' : 'poor'}" data-shop="${it.id}">${it.icon} ${it.label}<small>${it.maxed ? 'HABIS' : '🪙 ' + it.price}</small></button>`).join('');
   }
 
   _setCd(el, val) {

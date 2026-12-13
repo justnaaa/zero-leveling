@@ -19,6 +19,25 @@ function dist(ax, ay, bx, by) {
   return Math.hypot(bx - ax, by - ay);
 }
 
+// Senjata visual tiap hero (dipakai untuk ayunan melee & bentuk proyektil)
+const WEAPON_BY_HERO = {
+  raka: 'dagger',
+  mina: 'arrow',
+  kael: 'sword',
+  garan: 'spear',
+  nyxara: 'crystal',
+  damian: 'hammer',
+  ignis: 'fireball',
+  vael: 'lance',
+};
+
+// Toko pedagang di Ruang Pusaka (dibeli dengan Koin Labirin)
+const RUN_SHOP = [
+  { id: 'heal', icon: '🩸', label: 'Darah +45% HP', base: 16, step: 5, max: 99 },
+  { id: 'maxhp', icon: '❤️', label: 'Max HP +20', base: 28, step: 9, max: 4 },
+  { id: 'atk', icon: '⚔️', label: 'ATK +8%', base: 34, step: 12, max: 3 },
+];
+
 export class GameEngine {
   constructor(canvas, sprites, sound, input, callbacks) {
     this.canvas = canvas;
@@ -78,6 +97,8 @@ export class GameEngine {
     this.prisms = [];
     this.hazards = [];
     this.traps = [];
+    this.swings = [];
+    this.merchants = [];
     this.shrine = null;
     this.soulCore = null;
     this.shadowSouls = [];
@@ -174,6 +195,8 @@ export class GameEngine {
       killCounter: 0,
       pickupRadius: 115,
       shards: 0,
+      coins: 0,
+      shopBuys: { heal: 0, maxhp: 0, atk: 0 },
       slot: 0,
       hue: 0,
       equippedIds: [],
@@ -254,6 +277,8 @@ export class GameEngine {
     this.prisms = [];
     this.hazards = [];
     this.traps = [];
+    this.swings = [];
+    this.merchants = [];
     this.shrine = null;
     this.soulCore = null;
     this.floorPortal = null;
@@ -265,6 +290,8 @@ export class GameEngine {
     this.particles = [];
     this.pings = [];
     this.buffToasts = [];
+    this._shopSig = '';
+    this.cb.onShopNear?.(null);
 
     this.pendingLevelUps = 0;
     this.activeUpgradeChoices = null;
@@ -667,6 +694,8 @@ export class GameEngine {
       if (this.biome === 'mirror') this.prisms.push({ x: bossRoom.cx, y: bossRoom.cy - 180, radius: 22, cd: 0 });
       if (this.biome === 'celestial') this.hazards.push({ kind: 'haste', x: bossRoom.cx, y: bossRoom.cy + 190, radius: 56 });
     }
+
+    this.merchants = treasureRooms.map((tr) => ({ x: tr.cx, y: tr.cy + 150, radius: 46 }));
 
     if (this.isNetClient) return;
 
@@ -1158,6 +1187,7 @@ export class GameEngine {
 
     // Room-clear reward drops!
     this.pickups.push({ kind: 'heal', x: room.cx - 18, y: room.cy, val: 32 });
+    this.pickups.push({ kind: 'coin', x: room.cx, y: room.cy + 22, val: this._coinValue(8) });
     this.pickups.push({ kind: 'xp', x: room.cx + 18, y: room.cy, val: 34, shards: 4 });
     this._syncHud();
   }
@@ -1659,6 +1689,7 @@ export class GameEngine {
         lp.shards = sp.sh || 0;
         lp.hue = sp.hue || 0;
         lp.slot = sp.slot || 0;
+        lp.coins = sp.co || 0;
 
         if (lp.id === this.selfPlayerId && sp.level > prevLv && this._getAvailableUpgrades(lp).length > 0) {
           this.pendingLevelUps += (sp.level - prevLv);
@@ -1705,7 +1736,7 @@ export class GameEngine {
       animTime: this.time,
     }));
     this.projectiles = (snap.proj || []).map((pr) => ({
-      x: pr.x, y: pr.y, radius: pr.r, color: pr.c,
+      x: pr.x, y: pr.y, radius: pr.r, color: pr.c, ang: pr.a, shape: pr.w,
     }));
     this.enemyProjectiles = (snap.eproj || []).map((ep) => ({
       x: ep.x, y: ep.y, radius: ep.r, color: ep.c,
@@ -1723,6 +1754,17 @@ export class GameEngine {
       x: s.x, y: s.y, angle: s.a, arcHalf: s.ah, radius: s.r, color: s.c, life: 0.1, maxLife: 0.15,
     }));
     this.pings = snap.pg || [];
+    this.swings = (snap.sw || []).map((s) => ({
+      x: s.x,
+      y: s.y,
+      angle: s.a,
+      arcHalf: s.ah,
+      range: s.r,
+      weapon: s.w,
+      finisher: !!s.f,
+      life: s.l * 0.2,
+      maxLife: 0.2,
+    }));
     if (Array.isArray(snap.tr) && this.traps.length === snap.tr.length) {
       const trStates = ['SAFE', 'WARN', 'ACTIVE'];
       snap.tr.forEach((code, idx) => {
@@ -1779,6 +1821,7 @@ export class GameEngine {
         sh: p.shards,
         hue: p.hue,
         slot: p.slot,
+        co: p.coins || 0,
       })),
       enemies: this.enemies.map((e) => ({
         b: e.isBoss,
@@ -1809,7 +1852,12 @@ export class GameEngine {
         mhp: Math.round(a.maxHp ?? 1),
       })),
       proj: this.projectiles.slice(0, 35).map((pr) => ({
-        x: Math.round(pr.x), y: Math.round(pr.y), r: pr.radius, c: pr.color,
+        x: Math.round(pr.x),
+        y: Math.round(pr.y),
+        r: pr.radius,
+        c: pr.color,
+        a: Number(Math.atan2(pr.vy || 0, pr.vx || 1).toFixed(2)),
+        w: this._projShape(pr),
       })),
       eproj: this.enemyProjectiles.slice(0, 35).map((ep) => ({
         x: Math.round(ep.x), y: Math.round(ep.y), r: ep.radius, c: ep.color,
@@ -1824,6 +1872,16 @@ export class GameEngine {
       })),
       sl: this.slashes.slice(0, 10).map((s) => ({
         x: Math.round(s.x), y: Math.round(s.y), a: Number(s.angle.toFixed(2)), ah: Number(s.arcHalf.toFixed(2)), r: s.radius, c: s.color,
+      })),
+      sw: this.swings.slice(0, 8).map((s) => ({
+        x: Math.round(s.owner ? s.owner.x : s.x),
+        y: Math.round(s.owner ? s.owner.y : s.y),
+        a: Number(s.angle.toFixed(2)),
+        ah: Number(s.arcHalf.toFixed(2)),
+        r: s.range,
+        w: s.weapon,
+        f: s.finisher ? 1 : 0,
+        l: Number(clamp(s.life / s.maxLife, 0, 1).toFixed(2)),
       })),
       souls: this.shadowSouls.map((s) => ({ x: Math.round(s.x), y: Math.round(s.y), life: Number(s.life.toFixed(1)) })),
       pg: this.pings.map((g) => ({ x: Math.round(g.x), y: Math.round(g.y), name: g.name, text: g.text, color: g.color, life: Number(g.life.toFixed(1)) })),
@@ -1893,6 +1951,7 @@ export class GameEngine {
 
     this._updateCorridorGates(dt);
     this._updateDungeonBiomeAndProps(dt);
+    this._updateMerchants();
     this._updateAllies(dt);
     this._updateProjectiles(dt);
     this._updateEnemies(dt);
@@ -2055,6 +2114,75 @@ export class GameEngine {
         });
       }
     }
+  }
+
+  // ================= TOKO PEDAGANG LABIRIN (KOIN) =================
+
+  _coinValue(base) {
+    const mult = 1 + this.stageIndex * 0.012 + (this.dungeonFloor - 1) * 0.08;
+    return Math.max(1, Math.round(base * mult));
+  }
+
+  _shopInfo() {
+    const p = this.player;
+    if (!p || p.downed || !this.merchants.length) return null;
+    const near = this.merchants.find((m) => dist(p.x, p.y, m.x, m.y) <= m.radius + 40);
+    if (!near) return null;
+    const items = RUN_SHOP.map((it) => {
+      const bought = p.shopBuys[it.id] || 0;
+      const price = it.base + bought * it.step;
+      const maxed = bought >= it.max;
+      return { id: it.id, icon: it.icon, label: it.label, price, maxed, affordable: !maxed && p.coins >= price };
+    });
+    return { coins: p.coins, items };
+  }
+
+  _updateMerchants() {
+    if (!this.cb.onShopNear) return;
+    let info = null;
+    if (!this.isNetClient && this.lockedRoomId === -1) info = this._shopInfo();
+    const sig = info ? JSON.stringify(info) : '';
+    if (sig !== this._shopSig) {
+      this._shopSig = sig;
+      this.cb.onShopNear(info);
+    }
+  }
+
+  buyShopItem(id) {
+    if (this.isNetClient || !this.running) return false;
+    const p = this.player;
+    const info = this._shopInfo();
+    if (!info) return false;
+    const it = info.items.find((i) => i.id === id);
+    if (!it || it.maxed) return false;
+    if (p.coins < it.price) {
+      this.addFloatText(p.x, p.y - 34, '🪙 Koin kurang!', '#f87171', 13);
+      return false;
+    }
+    if (id === 'heal' && p.hp >= p.maxHp) {
+      this.addFloatText(p.x, p.y - 34, 'HP sudah penuh', '#94a3b8', 13);
+      return false;
+    }
+    p.coins -= it.price;
+    p.shopBuys[id] = (p.shopBuys[id] || 0) + 1;
+    if (id === 'heal') {
+      const amt = Math.round(p.maxHp * 0.45);
+      p.hp = Math.min(p.maxHp, p.hp + amt);
+      this.addFloatText(p.x, p.y - 34, `🩸 +${amt} HP`, '#4ade80', 15);
+    } else if (id === 'maxhp') {
+      p.maxHp += 20;
+      p.hp += 20;
+      this.addFloatText(p.x, p.y - 34, '❤️ MAX HP +20', '#4ade80', 15);
+    } else if (id === 'atk') {
+      p.atkMult += 0.08;
+      this.addFloatText(p.x, p.y - 34, '⚔️ ATK +8%', '#fde047', 15);
+    }
+    this.sound.playGem?.();
+    this.sound.hapticTap?.();
+    this._spawnBurst(p.x, p.y, '#fde047', 10);
+    this._shopSig = '';
+    this._syncHud();
+    return true;
   }
 
   _updateShadowSouls(dt) {
@@ -2423,6 +2551,20 @@ export class GameEngine {
     const knock = (p.cfg.attackType === 'melee_spear' ? 210 : 125) * (isFinisher ? 1.5 : 1.0);
 
     this.sound.playSlash();
+    const swingLife = isFinisher ? 0.24 : 0.18;
+    this.swings.push({
+      owner: p,
+      x: p.x,
+      y: p.y,
+      angle,
+      arcHalf,
+      range,
+      weapon: WEAPON_BY_HERO[heroId] || 'sword',
+      finisher: isFinisher,
+      life: swingLife,
+      maxLife: swingLife,
+    });
+    if (this.swings.length > 14) this.swings.shift();
     this.slashes.push({
       x: p.x + dir.x * (isFinisher ? 24 : 18),
       y: p.y + dir.y * (isFinisher ? 24 : 18),
@@ -3513,6 +3655,8 @@ export class GameEngine {
       this._spawnBurst(e.x, e.y, e.isBoss || e.isElite ? '#fde047' : '#84cc16', e.isBoss ? 28 : e.isElite ? 18 : 10);
 
       this.pickups.push({ kind: 'xp', x: e.x, y: e.y, val: e.xp, shards: e.shards });
+      const coinBase = e.isBoss ? 35 : e.isElite ? 8 : (Math.random() < 0.5 ? 2 : 1);
+      this.pickups.push({ kind: 'coin', x: e.x - 12, y: e.y + 6, val: this._coinValue(coinBase) });
       if (Math.random() < 0.09 || e.isBoss) {
         this.pickups.push({ kind: 'heal', x: e.x + 14, y: e.y, val: e.isBoss ? 60 : 24 });
       }
@@ -3567,6 +3711,7 @@ export class GameEngine {
     if (c.hp <= 0) {
       this._spawnBurst(c.x, c.y, '#38bdf8', 12);
       this.pickups.push({ kind: 'heal', x: c.x - 10, y: c.y, val: 30 });
+      this.pickups.push({ kind: 'coin', x: c.x, y: c.y + 12, val: this._coinValue(3) });
       this.pickups.push({ kind: 'xp', x: c.x + 10, y: c.y, val: 25, shards: 3 });
       this.crates = this.crates.filter((item) => item.hp > 0);
     }
@@ -3619,6 +3764,9 @@ export class GameEngine {
           this.sound.playGem();
           this._addShards(collector, pk.shards || 0);
           this.gainXp(pk.val, collector);
+        } else if (pk.kind === 'coin') {
+          this.sound.playGem();
+          collector.coins = (collector.coins || 0) + (pk.val || 1);
         } else if (pk.kind === 'heal') {
           this.sound.playGate(true);
           collector.hp = Math.min(collector.maxHp, collector.hp + pk.val);
@@ -3682,6 +3830,10 @@ export class GameEngine {
     for (let i = this.pings.length - 1; i >= 0; i--) {
       this.pings[i].life -= dt;
       if (this.pings[i].life <= 0) this.pings.splice(i, 1);
+    }
+    for (let i = this.swings.length - 1; i >= 0; i--) {
+      this.swings[i].life -= dt;
+      if (this.swings[i].life <= 0) this.swings.splice(i, 1);
     }
     for (let i = this.buffToasts.length - 1; i >= 0; i--) {
       this.buffToasts[i].life -= dt;
@@ -3969,6 +4121,18 @@ export class GameEngine {
         ctx.fillRect(pk.x - 4, pk.y - 4, 8, 8);
         ctx.fillStyle = '#f8fafc';
         ctx.fillRect(pk.x - 2, pk.y - 2, 3, 3);
+      } else if (pk.kind === 'coin') {
+        const bob = Math.sin(this.time * 7 + pk.x) * 1.5;
+        ctx.fillStyle = '#92400e';
+        ctx.beginPath();
+        ctx.arc(pk.x, pk.y + bob, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(pk.x, pk.y + bob, 4.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#fef08a';
+        ctx.fillRect(pk.x - 1, pk.y + bob - 3, 2, 6);
       } else if (pk.kind === 'chest') {
         ctx.fillStyle = '#ca8a04';
         ctx.fillRect(pk.x - 9, pk.y - 7, 18, 14);
@@ -4023,6 +4187,28 @@ export class GameEngine {
       ctx.strokeRect(b.x - 12, b.y - 14, 24, 28);
       ctx.fillStyle = '#fde047';
       ctx.fillRect(b.x - 4, b.y - 4, 8, 8);
+    }
+
+    // Pedagang Labirin
+    for (const m of this.merchants) {
+      const near = this.player && dist(this.player.x, this.player.y, m.x, m.y) <= m.radius + 40;
+      ctx.save();
+      ctx.fillStyle = near ? 'rgba(250, 204, 21, 0.22)' : 'rgba(250, 204, 21, 0.1)';
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.font = '28px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('🧙', m.x, m.y + 8);
+      ctx.font = '900 10px "Courier New", monospace';
+      ctx.fillStyle = '#000';
+      ctx.fillText('🛒 PEDAGANG', m.x + 1, m.y - 29);
+      ctx.fillStyle = '#fde047';
+      ctx.fillText('🛒 PEDAGANG', m.x, m.y - 30);
+      ctx.restore();
     }
 
     // Allies (Shadows & Fenrir Wolves)
@@ -4160,6 +4346,37 @@ export class GameEngine {
       }
     }
 
+    // Weapon swings (pedang / belati / tombak / palu terlihat di tangan hero)
+    for (const sw of this.swings) {
+      const t = 1 - clamp(sw.life / sw.maxLife, 0, 1);
+      const ox = sw.owner ? sw.owner.x : sw.x;
+      const oy = sw.owner ? sw.owner.y : sw.y;
+      ctx.save();
+      ctx.translate(ox, oy);
+      ctx.globalAlpha = t > 0.82 ? clamp((1 - t) / 0.18, 0, 1) : 1;
+      if (sw.weapon === 'spear') {
+        const len = sw.range * (0.4 + 0.75 * Math.sin(Math.min(1, t) * Math.PI));
+        ctx.rotate(sw.angle);
+        this._drawWeaponShape(ctx, 'spear', len, sw.finisher);
+      } else if (sw.weapon === 'dagger') {
+        const arc = Math.min(sw.arcHalf, 0.95);
+        const len = sw.range * 0.78;
+        ctx.save();
+        ctx.rotate(sw.angle + (t * 2 - 1) * arc);
+        this._drawWeaponShape(ctx, 'dagger', len, sw.finisher);
+        ctx.restore();
+        ctx.save();
+        ctx.rotate(sw.angle - (t * 2 - 1) * arc * 0.8);
+        this._drawWeaponShape(ctx, 'dagger', len * 0.9, sw.finisher);
+        ctx.restore();
+      } else {
+        const arc = Math.min(sw.arcHalf, 2.4);
+        ctx.rotate(sw.angle + (t * 2 - 1) * arc);
+        this._drawWeaponShape(ctx, sw.weapon, sw.range * 0.92, sw.finisher);
+      }
+      ctx.restore();
+    }
+
     // Chain Lightning Arcs
     for (const lg of this.lightnings) {
       ctx.strokeStyle = '#fde047';
@@ -4175,8 +4392,8 @@ export class GameEngine {
       const alpha = clamp(s.life / s.maxLife, 0, 1);
       ctx.save();
       ctx.strokeStyle = s.color;
-      ctx.globalAlpha = alpha;
-      ctx.lineWidth = 9;
+      ctx.globalAlpha = alpha * 0.6;
+      ctx.lineWidth = 6;
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.radius * 0.82, s.angle - s.arcHalf, s.angle + s.arcHalf);
       ctx.stroke();
@@ -4184,8 +4401,7 @@ export class GameEngine {
     }
 
     for (const pr of this.projectiles) {
-      ctx.fillStyle = pr.color;
-      ctx.fillRect(pr.x - pr.radius * 0.6, pr.y - pr.radius * 0.6, pr.radius * 1.2, pr.radius * 1.2);
+      this._drawProjectile(ctx, pr);
     }
     for (const ep of this.enemyProjectiles) {
       ctx.fillStyle = ep.color;
@@ -4251,6 +4467,170 @@ export class GameEngine {
 
     // Live Corner Pixel Minimap!
     this._drawMinimap(ctx);
+  }
+
+  _drawWeaponShape(ctx, weapon, len, finisher) {
+    ctx.save();
+    if (finisher) {
+      ctx.shadowColor = '#fde047';
+      ctx.shadowBlur = 10;
+    }
+    if (weapon === 'spear') {
+      ctx.fillStyle = '#a16207';
+      ctx.fillRect(-6, -1.6, Math.max(8, len - 14), 3.2);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(len - 24, -3.5, 6, 7);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(len - 16, -6);
+      ctx.lineTo(len + 2, 0);
+      ctx.lineTo(len - 16, 6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(len - 14, -1, 10, 2);
+    } else if (weapon === 'dagger') {
+      ctx.fillStyle = '#6d28d9';
+      ctx.fillRect(-2, -2, 9, 4);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(7, -5, 3, 10);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.beginPath();
+      ctx.moveTo(10, -3);
+      ctx.lineTo(len - 6, -3);
+      ctx.lineTo(len, 0);
+      ctx.lineTo(len - 6, 3);
+      ctx.lineTo(10, 3);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(11, -0.8, Math.max(4, len - 20), 1.6);
+    } else if (weapon === 'hammer') {
+      const hx = len * 0.76;
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(0, -2.5, hx, 5);
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(hx - 4, -14, 24, 28);
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(hx - 4, -14, 24, 28);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(hx + 4, -14, 6, 28);
+      ctx.fillStyle = '#fef9c3';
+      ctx.fillRect(hx + 5, -6, 4, 12);
+    } else {
+      // sword / greatsword
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-4, -2.5, 13, 5);
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(9, -9, 4, 18);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(13, -5);
+      ctx.lineTo(len - 10, -5);
+      ctx.lineTo(len, 0);
+      ctx.lineTo(len - 10, 5);
+      ctx.lineTo(13, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(14, -1, Math.max(6, len - 26), 2);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(13, -5, Math.max(8, len - 23), 10);
+    }
+    ctx.restore();
+  }
+
+  _projShape(pr) {
+    if (pr.shape) return pr.shape;
+    const hid = pr.owner?.cfg?.id;
+    if (!hid) return 'bolt';
+    if (pr.owner.cfg.attackType === 'ranged_bow') return WEAPON_BY_HERO[hid] || 'arrow';
+    return 'wave';
+  }
+
+  _drawProjectile(ctx, pr) {
+    const shape = this._projShape(pr);
+    const ang = pr.ang !== undefined ? pr.ang : Math.atan2(pr.vy || 0, pr.vx || 1);
+    const r = pr.radius || 8;
+    ctx.save();
+    ctx.translate(pr.x, pr.y);
+    ctx.rotate(ang);
+    if (shape === 'arrow') {
+      const L = 11 + r * 0.9;
+      ctx.strokeStyle = '#a16207';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(-L, 0);
+      ctx.lineTo(L - 5, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(L - 7, -4.5);
+      ctx.lineTo(L + 5, 0);
+      ctx.lineTo(L - 7, 4.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = pr.color;
+      ctx.fillRect(-L, -3.5, 5, 2);
+      ctx.fillRect(-L, 1.5, 5, 2);
+    } else if (shape === 'crystal') {
+      const L = 9 + r * 0.9;
+      ctx.fillStyle = pr.color;
+      ctx.beginPath();
+      ctx.moveTo(L, 0);
+      ctx.lineTo(0, -r * 0.7);
+      ctx.lineTo(-L * 0.8, 0);
+      ctx.lineTo(0, r * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-2, -1.5, L * 0.7, 3);
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else if (shape === 'fireball') {
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(-r * 2.6, 0);
+      ctx.lineTo(-r * 0.2, -r * 0.9);
+      ctx.lineTo(-r * 0.2, r * 0.9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = pr.color;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.95, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(r * 0.15, 0, r * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (shape === 'lance') {
+      const L = 14 + r * 1.1;
+      ctx.fillStyle = pr.color;
+      ctx.fillRect(-L, -1.8, L * 1.5, 3.6);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(L * 0.5, -5.5);
+      ctx.lineTo(L * 0.5 + 12, 0);
+      ctx.lineTo(L * 0.5, 5.5);
+      ctx.closePath();
+      ctx.fill();
+    } else if (shape === 'wave') {
+      ctx.strokeStyle = pr.color;
+      ctx.lineWidth = Math.max(4, r * 0.55);
+      ctx.beginPath();
+      ctx.arc(-r * 0.8, 0, r * 1.7, -0.95, 0.95);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = pr.color;
+      ctx.fillRect(-r * 0.6, -r * 0.6, r * 1.2, r * 1.2);
+    }
+    ctx.restore();
   }
 
   _drawOverheadCoopBar(ctx, p) {
