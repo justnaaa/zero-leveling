@@ -336,7 +336,7 @@ export class CoopSession {
     this.selfId = randomPlayerId();
     this.selfName = 'Pemburu';
     this.selfHero = 'raka';
-    this.selfLoadout = { relics: [], owned: [] };
+    this.selfLoadout = { relics: [], owned: [], gearByHero: {} };
     this.selfReady = false;
     this.selectedMode = 'story:0';
     this.isHost = false;
@@ -350,6 +350,17 @@ export class CoopSession {
       onPacket: (pkt) => this._handlePacket(pkt),
       onStatus: (txt, ok) => this.cb.onStatusChange?.(txt, ok),
     });
+  }
+
+  _currentHeroGear() {
+    const g = this.selfLoadout.gearByHero?.[this.selfHero];
+    if (!g || typeof g !== 'object') return { coins: 0, maxhp: 0, atk: 0, spd: 0 };
+    return {
+      coins: Math.max(0, Math.floor(Number(g.coins) || 0)),
+      maxhp: Math.max(0, Math.min(10, Math.floor(Number(g.maxhp) || 0))),
+      atk: Math.max(0, Math.min(10, Math.floor(Number(g.atk) || 0))),
+      spd: Math.max(0, Math.min(8, Math.floor(Number(g.spd) || 0))),
+    };
   }
 
   async createRoom(name, heroId) {
@@ -368,6 +379,7 @@ export class CoopSession {
       ready: true,
       relics: this.selfLoadout.relics,
       owned: this.selfLoadout.owned,
+      gear: this._currentHeroGear(),
       lastSeen: Date.now(),
     }];
     this.cb.onRosterChange?.(this.roster, this.roomCode, true, this.selectedMode);
@@ -403,19 +415,37 @@ export class CoopSession {
       this.transport.sendToHost('join_req', {
         name: this.selfName,
         heroId: this.selfHero,
-        ...this.selfLoadout,
+        relics: this.selfLoadout.relics,
+        owned: this.selfLoadout.owned,
+        gear: this._currentHeroGear(),
       });
     });
     this._startHeartbeat();
   }
 
-  setLoadout(relics = [], owned = []) {
-    this.selfLoadout = { relics: relics.slice(0, 2), owned: owned.slice(0, 12) };
+  setLoadout(relics = [], owned = [], gearByHero = null) {
+    this.selfLoadout = {
+      relics: relics.slice(0, 2),
+      owned: owned.slice(0, 12),
+      gearByHero: gearByHero || this.selfLoadout.gearByHero || {},
+    };
+    const gear = this._currentHeroGear();
     if (this.active && this.isHost) {
       const me = this.roster.find((r) => r.id === this.selfId);
-      if (me) { me.relics = this.selfLoadout.relics; me.owned = this.selfLoadout.owned; }
+      if (me) {
+        me.relics = this.selfLoadout.relics;
+        me.owned = this.selfLoadout.owned;
+        me.gear = gear;
+      }
     } else if (this.active && !this.isHost) {
-      this.transport.sendToHost('ping', { name: this.selfName, heroId: this.selfHero, ready: this.selfReady, ...this.selfLoadout });
+      this.transport.sendToHost('ping', {
+        name: this.selfName,
+        heroId: this.selfHero,
+        ready: this.selfReady,
+        relics: this.selfLoadout.relics,
+        owned: this.selfLoadout.owned,
+        gear,
+      });
     }
   }
 
@@ -444,21 +474,35 @@ export class CoopSession {
 
   updateSelfHero(heroId) {
     this.selfHero = heroId;
+    const gear = this._currentHeroGear();
     if (!this.active) return;
     if (this.isHost) {
       const me = this.roster.find((r) => r.id === this.selfId);
-      if (me) me.heroId = heroId;
+      if (me) {
+        me.heroId = heroId;
+        me.gear = gear;
+      }
       this._broadcastRoster();
     } else {
-      this.transport.sendToHost('hero_change', { heroId });
+      this.transport.sendToHost('hero_change', { heroId, gear });
     }
   }
 
   hostStartMatch(runConfig) {
     if (!this.active || !this.isHost) return;
+    const me = this.roster.find((r) => r.id === this.selfId);
+    if (me) me.gear = this._currentHeroGear();
     const payload = {
       ...runConfig,
-      roster: this.roster.map((r) => ({ id: r.id, name: r.name, heroId: r.heroId, isHost: r.isHost, relics: r.relics || [], owned: r.owned || [] })),
+      roster: this.roster.map((r) => ({
+        id: r.id,
+        name: r.name,
+        heroId: r.heroId,
+        isHost: r.isHost,
+        relics: r.relics || [],
+        owned: r.owned || [],
+        gear: r.gear || { coins: 0, maxhp: 0, atk: 0, spd: 0 },
+      })),
     };
     this.transport.broadcastFromHost('match_start', payload);
     this.cb.onMatchStart?.(payload);
@@ -472,6 +516,11 @@ export class CoopSession {
   sendUpgradeChoiceToHost(upgradeId) {
     if (!this.active || this.isHost) return;
     this.transport.sendToHost('client_upgrade', { upgradeId });
+  }
+
+  sendShopBuyToHost(itemId) {
+    if (!this.active || this.isHost) return;
+    this.transport.sendToHost('client_shop_buy', { itemId });
   }
 
   broadcastSnapshot(snapshot) {
@@ -518,7 +567,14 @@ export class CoopSession {
           this.transport.broadcastFromHost('roster_sync', { roster: this.roster, mode: this.selectedMode });
         }
       } else {
-        this.transport.sendToHost('ping', { name: this.selfName, heroId: this.selfHero, ready: this.selfReady, ...this.selfLoadout });
+        this.transport.sendToHost('ping', {
+          name: this.selfName,
+          heroId: this.selfHero,
+          ready: this.selfReady,
+          relics: this.selfLoadout.relics,
+          owned: this.selfLoadout.owned,
+          gear: this._currentHeroGear(),
+        });
       }
     }, 1400);
   }
@@ -548,6 +604,7 @@ export class CoopSession {
             ready: !!payload?.ready,
             relics: Array.isArray(payload?.relics) ? payload.relics.slice(0, 2) : [],
             owned: Array.isArray(payload?.owned) ? payload.owned.slice(0, 12) : [],
+            gear: payload?.gear || { coins: 0, maxhp: 0, atk: 0, spd: 0 },
             lastSeen: Date.now(),
           };
           this.roster.push(existing);
@@ -556,6 +613,7 @@ export class CoopSession {
           existing.lastSeen = Date.now();
           if (Array.isArray(payload?.relics)) existing.relics = payload.relics.slice(0, 2);
           if (Array.isArray(payload?.owned)) existing.owned = payload.owned.slice(0, 12);
+          if (payload?.gear) existing.gear = payload.gear;
           if (type === 'join_req') {
             existing.name = (payload?.name || existing.name).slice(0, 14);
             existing.heroId = payload?.heroId || existing.heroId;
@@ -566,6 +624,7 @@ export class CoopSession {
         const p = this.roster.find((r) => r.id === from);
         if (p && payload?.heroId) {
           p.heroId = payload.heroId;
+          if (payload.gear) p.gear = payload.gear;
           p.lastSeen = Date.now();
           this._broadcastRoster();
         }
@@ -587,6 +646,8 @@ export class CoopSession {
         this.cb.onClientInput?.(from, payload);
       } else if (type === 'client_upgrade') {
         this.cb.onClientUpgrade?.(from, payload?.upgradeId);
+      } else if (type === 'client_shop_buy') {
+        this.cb.onClientShopBuy?.(from, payload?.itemId);
       }
     } else {
       // Client handlers

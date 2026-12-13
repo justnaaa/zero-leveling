@@ -19,6 +19,7 @@ function loadSave() {
     haptic: true,
     relics: [],
     equippedRelics: [],
+    heroGear: {},
     shop: { hp: 0, atk: 0, spd: 0, xp: 0 },
   };
   try {
@@ -37,11 +38,26 @@ function loadSave() {
     const equipped = (Array.isArray(parsed.equippedRelics) ? parsed.equippedRelics : [])
       .filter((id) => ownedRelics.includes(id))
       .slice(0, 2);
+    const heroGear = {};
+    if (parsed.heroGear && typeof parsed.heroGear === 'object') {
+      Object.keys(HEROES).forEach((hid) => {
+        const g = parsed.heroGear[hid];
+        if (g && typeof g === 'object') {
+          heroGear[hid] = {
+            coins: Math.max(0, Math.floor(Number(g.coins) || 0)),
+            maxhp: Math.max(0, Math.min(10, Math.floor(Number(g.maxhp) || 0))),
+            atk: Math.max(0, Math.min(10, Math.floor(Number(g.atk) || 0))),
+            spd: Math.max(0, Math.min(8, Math.floor(Number(g.spd) || 0))),
+          };
+        }
+      });
+    }
     return {
       unlockedStage,
       haptic: parsed.haptic !== false,
       relics: ownedRelics,
       equippedRelics: equipped,
+      heroGear,
       storyHeroes: [...heroSet].filter((h) => HEROES[h]),
       shards: Math.max(0, Math.floor(Number(parsed.shards) || 0)),
       bestWave: Math.max(0, Math.floor(Number(parsed.bestWave) || 0)),
@@ -90,6 +106,7 @@ class AppController {
       onWorldSnapshot: (snap) => this.engine.applyWorldSnapshot(snap),
       onClientInput: (peerId, pkt) => this.engine.receiveRemoteInput(peerId, pkt),
       onClientUpgrade: (peerId, upgId) => this.engine.receiveRemoteUpgrade(peerId, upgId),
+      onClientShopBuy: (peerId, itemId) => this.engine.receiveRemoteShopBuy(peerId, itemId),
       onCoopSignal: (peerId, sig) => this.engine.receiveCoopSignal(peerId, sig),
       onMatchEnd: (res) => {
         this.engine.stop();
@@ -114,6 +131,8 @@ class AppController {
       onBossUpdate: (boss) => this.updateBossHud(boss),
       onSendNetInput: (pkt) => this.coop.sendInputToHost(pkt),
       onSendUpgradeChoice: (upgId) => this.coop.sendUpgradeChoiceToHost(upgId),
+      onSendShopBuy: (itemId) => this.coop.sendShopBuyToHost(itemId),
+      onHeroGearSave: (heroId, gear) => this._persistHeroGear(heroId, gear),
       onBroadcastSnapshot: (snap) => this.coop.broadcastSnapshot(snap),
       onBroadcastMatchEnd: (res) => this.coop.broadcastMatchEnd(res),
     });
@@ -122,8 +141,10 @@ class AppController {
 
     this.dialogueQueue = [];
     this.dialogueDoneCb = null;
+    this._shopMinimized = false;
+    this._lastShopInfo = null;
 
-    this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
+    this.coop.setLoadout(this.save.equippedRelics, this.save.relics, this.save.heroGear);
     this._cacheDom();
     this._bindUiEvents();
     this.renderMenu();
@@ -330,7 +351,7 @@ class AppController {
       const heroId = this.el.coopHeroSelect.value || 'raka';
       this.save.playerName = name;
       writeSave(this.save);
-      this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
+      this.coop.setLoadout(this.save.equippedRelics, this.save.relics, this.save.heroGear);
       await this.coop.createRoom(name, heroId);
       this._updateCoopViewState();
     });
@@ -341,7 +362,7 @@ class AppController {
       const heroId = this.el.coopHeroSelect.value || 'mina';
       this.save.playerName = name;
       writeSave(this.save);
-      this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
+      this.coop.setLoadout(this.save.equippedRelics, this.save.relics, this.save.heroGear);
       await this.coop.joinRoom(code, name, heroId);
       this._updateCoopViewState();
     });
@@ -463,9 +484,18 @@ class AppController {
 
     this.el.btnNextDlg.addEventListener('click', () => this._advanceDialogue());
     this.el.shopPanel?.addEventListener('pointerdown', (e) => {
+      const toggleBtn = e.target.closest('[data-shop-toggle]');
+      if (toggleBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        this._shopMinimized = toggleBtn.dataset.shopToggle === 'min';
+        this.renderShopPanel(this._lastShopInfo);
+        return;
+      }
       const b = e.target.closest('[data-shop]');
       if (!b) return;
       e.preventDefault();
+      e.stopPropagation();
       this.engine.buyShopItem(b.dataset.shop);
     });
     this.el.btnSkipDlg.addEventListener('click', () => {
@@ -590,6 +620,30 @@ class AppController {
     }
   }
 
+  _persistHeroGear(heroId, gear) {
+    if (!heroId || !HEROES[heroId] || !gear) return;
+    if (!this.save.heroGear) this.save.heroGear = {};
+    this.save.heroGear[heroId] = {
+      coins: Math.max(0, Math.floor(Number(gear.coins) || 0)),
+      maxhp: Math.max(0, Math.min(10, Math.floor(Number(gear.maxhp) || 0))),
+      atk: Math.max(0, Math.min(10, Math.floor(Number(gear.atk) || 0))),
+      spd: Math.max(0, Math.min(8, Math.floor(Number(gear.spd) || 0))),
+    };
+    writeSave(this.save);
+    this.coop.setLoadout(this.save.equippedRelics, this.save.relics, this.save.heroGear);
+  }
+
+  _formatHeroGearBadge(heroId) {
+    const g = this.save.heroGear?.[heroId];
+    if (!g) return '';
+    const parts = [];
+    if (g.coins > 0) parts.push(`🪙${g.coins}`);
+    if (g.maxhp > 0) parts.push(`🛡️+${g.maxhp * 22}`);
+    if (g.atk > 0) parts.push(`⚔️+${g.atk * 8}%`);
+    if (g.spd > 0) parts.push(`⚡+${g.spd * 6}%`);
+    return parts.join(' ');
+  }
+
   _describeCoopMode(modeStr = 'story:0') {
     const [m, idxStr] = String(modeStr).split(':');
     const idx = Number(idxStr) || 0;
@@ -631,7 +685,7 @@ class AppController {
             ${r.name} <span style="font-size:10px;color:${readyColor};">${readyTxt}</span>
           </div>
           <div style="font-size:10px;color:#38bdf8;">${h.name}${skinIdx > 0 ? ` • 🎨 Skin #${skinIdx + 1}` : ''}</div>
-          <div style="font-size:9px;color:#cbd5e1;">🏺 Pusaka: ${(r.relics || []).length}/2</div>
+          <div style="font-size:9px;color:#cbd5e1;">🏺 Pusaka: ${(r.relics || []).length}/2${r.gear && (r.gear.maxhp || r.gear.atk || r.gear.spd || r.gear.coins) ? ` • 🪙${r.gear.coins || 0} Gear Lv.${(r.gear.maxhp || 0) + (r.gear.atk || 0) + (r.gear.spd || 0)}` : ''}</div>
         </div>
       `;
       this.el.coopRosterGrid.appendChild(slot);
@@ -700,7 +754,8 @@ class AppController {
       const chip = document.createElement('button');
       chip.className = `story-hero-chip ${this.selectedStoryHero === h.id ? 'active' : ''} ${owned ? '' : 'locked'}`;
       if (owned) {
-        chip.textContent = `${h.attackIcon} ${h.name}`;
+        const gTxt = this._formatHeroGearBadge(h.id);
+        chip.textContent = `${h.attackIcon} ${h.name}${gTxt ? ` (${gTxt})` : ''}`;
         chip.addEventListener('click', () => {
           this.selectedStoryHero = h.id;
           this.renderMenu();
@@ -748,6 +803,7 @@ class AppController {
             <strong>${h.name}</strong>
             <div class="hero-role">${h.role}</div>
             <div style="font-size:10px;color:#fde047;">HP ${h.baseHp} • ATK ${h.baseAtk}</div>
+            ${this._formatHeroGearBadge(h.id) ? `<div style="font-size:9px;color:#4ade80;font-weight:900;margin-top:2px;">💾 ${this._formatHeroGearBadge(h.id)}</div>` : ''}
           </div>
         </div>
         <div class="hero-stats-mini">${h.desc}</div>
@@ -834,7 +890,7 @@ class AppController {
             this.save.equippedRelics = [eq[1], r.id];
           }
           writeSave(this.save);
-          this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
+          this.coop.setLoadout(this.save.equippedRelics, this.save.relics, this.save.heroGear);
           this.sound.hapticTap();
           this.renderMenu();
         });
@@ -947,6 +1003,8 @@ class AppController {
     const stInfo = STAGES[cfg.stageIndex] || STAGES[0];
     this._showDungeonTransition(cfg.mode === 'free' ? `LABIRIN ${stInfo.num.split('•')[0].trim()}` : `${stInfo.num}: ${stInfo.name}`);
 
+    this._shopMinimized = false;
+    this.renderShopPanel(null);
     this.engine.startRun({
       mode: cfg.mode,
       stageIndex: cfg.stageIndex,
@@ -954,6 +1012,7 @@ class AppController {
       shopLevels: this.save.shop,
       equippedRelics: this.save.equippedRelics,
       ownedRelics: this.save.relics,
+      heroGearMap: this.save.heroGear,
       coop: cfg.coop || null,
     });
 
@@ -1079,13 +1138,53 @@ class AppController {
     const el = this.el?.shopPanel;
     if (!el) return;
     if (!info) {
+      this._lastShopInfo = null;
+      this._shopMinimized = false;
       el.classList.add('hidden');
+      el.classList.remove('minimized');
       el.innerHTML = '';
       return;
     }
+    this._lastShopInfo = info;
     el.classList.remove('hidden');
-    el.innerHTML = `<span class="shop-title">🛒 PEDAGANG LABIRIN • 🪙 ${info.coins}</span>` +
-      info.items.map((it) => `<button class="shop-btn ${it.maxed ? 'maxed' : it.affordable ? '' : 'poor'}" data-shop="${it.id}">${it.icon} ${it.label}<small>${it.maxed ? 'HABIS' : '🪙 ' + it.price}</small></button>`).join('');
+    if (this._shopMinimized) {
+      el.classList.add('minimized');
+      el.innerHTML = `
+        <button type="button" class="shop-reopen-pill" data-shop-toggle="open">
+          🛒 BUKA PEDAGANG • 🪙 ${info.coins}
+        </button>`;
+      return;
+    }
+    el.classList.remove('minimized');
+    el.innerHTML = `
+      <div class="shop-header">
+        <div class="shop-head-left">
+          <span class="shop-title">🛒 PEDAGANG LABIRIN</span>
+          <span class="shop-persist-badge">💾 Tersimpan u/ ${info.heroName}</span>
+        </div>
+        <div class="shop-head-right">
+          <span class="shop-coin-pill">🪙 ${info.coins}</span>
+          <button type="button" class="shop-close-btn" data-shop-toggle="min" aria-label="Tutup Toko">✕</button>
+        </div>
+      </div>
+      <div class="shop-grid-btns">
+        ${info.items.map((it) => {
+          const lvBadge = it.persistent ? `Lv.${it.bought}/${it.max}` : `HP ${info.hp}/${info.maxHp}`;
+          const priceTxt = it.maxed ? 'MAX' : it.hpFull ? 'HP PENUH' : `🪙 ${it.price}`;
+          const stateCls = it.maxed || it.hpFull ? 'maxed' : it.affordable ? 'ready' : 'poor';
+          return `
+            <button type="button" class="shop-btn ${stateCls}" data-shop="${it.id}">
+              <div class="shop-btn-top">
+                <span class="shop-item-name">${it.icon} ${it.label}</span>
+                <span class="shop-item-lv">${lvBadge}</span>
+              </div>
+              <div class="shop-btn-bot">
+                <span class="shop-item-sub">${it.sub}</span>
+                <span class="shop-item-price">${priceTxt}</span>
+              </div>
+            </button>`;
+        }).join('')}
+      </div>`;
   }
 
   _setCd(el, val) {
@@ -1152,11 +1251,16 @@ class AppController {
 
   handleStageEnd(res) {
     this.el.coopUpgradeBar.classList.add('hidden');
+    this.renderShopPanel(null);
     const stageObj = STAGES[res.stageIndex ?? res.stage?.index ?? 0] || STAGES[0];
     const myId = this.coop.active ? this.coop.selfId : 'local';
     const myShards = res.shardsBy ? (res.shardsBy[myId] ?? res.shards) : res.shards;
     const myLevel = res.levelBy ? (res.levelBy[myId] ?? res.level) : res.level;
     const myRelicId = res.relicBy ? (res.relicBy[myId] || null) : res.droppedRelicId;
+    const myGear = res.gearBy ? res.gearBy[myId] : null;
+    if (myGear && myGear.heroId) {
+      this._persistHeroGear(myGear.heroId, myGear);
+    }
 
     this.save.shards += myShards;
     let newRelic = null;
@@ -1179,7 +1283,7 @@ class AppController {
       }
     }
     writeSave(this.save);
-    this.coop.setLoadout(this.save.equippedRelics, this.save.relics);
+    this.coop.setLoadout(this.save.equippedRelics, this.save.relics, this.save.heroGear);
 
     const showSummary = () => {
       this.el.btnResume.classList.add('hidden');

@@ -19,7 +19,7 @@ function dist(ax, ay, bx, by) {
   return Math.hypot(bx - ax, by - ay);
 }
 
-// Senjata visual tiap hero (dipakai untuk ayunan melee & bentuk proyektil)
+// Senjata visual tiap hero (dipakai untuk ayunan melee, animasi tembak & bentuk proyektil)
 const WEAPON_BY_HERO = {
   raka: 'dagger',
   mina: 'arrow',
@@ -31,11 +31,26 @@ const WEAPON_BY_HERO = {
   vael: 'lance',
 };
 
-// Toko pedagang di Ruang Pusaka (dibeli dengan Koin Labirin)
-const RUN_SHOP = [
-  { id: 'heal', icon: '🩸', label: 'Darah +45% HP', base: 16, step: 5, max: 99 },
-  { id: 'maxhp', icon: '❤️', label: 'Max HP +20', base: 28, step: 9, max: 4 },
-  { id: 'atk', icon: '⚔️', label: 'ATK +8%', base: 34, step: 12, max: 3 },
+const RANGED_CAST_WEAPON = {
+  mina: 'bow',
+  nyxara: 'mirror_orb',
+  ignis: 'dragon_maw',
+  vael: 'cosmic_halo',
+};
+
+const MELEE_WAVE_SHAPE = {
+  raka: 'shadow_blade',
+  kael: 'fire_slash',
+  garan: 'lance',
+  damian: 'thunder_wave',
+};
+
+// Toko pedagang di Ruang Pusaka (item stat permanen melekat pada karakter ke stage berikutnya!)
+export const RUN_SHOP = [
+  { id: 'heal', icon: '🩸', label: 'Ramuan Darah', sub: '+50% HP Instan', base: 15, step: 5, max: 99, persistent: false },
+  { id: 'maxhp', icon: '🛡️', label: 'Zirah Hero', sub: '+22 HP (Permanen)', base: 24, step: 11, max: 10, persistent: true },
+  { id: 'atk', icon: '⚔️', label: 'Tempa Senjata', sub: '+8% ATK (Permanen)', base: 28, step: 13, max: 10, persistent: true },
+  { id: 'spd', icon: '⚡', label: 'Sepatu Kilat', sub: '+6% Spd (Permanen)', base: 26, step: 11, max: 8, persistent: true },
 ];
 
 export class GameEngine {
@@ -196,7 +211,7 @@ export class GameEngine {
       pickupRadius: 115,
       shards: 0,
       coins: 0,
-      shopBuys: { heal: 0, maxhp: 0, atk: 0 },
+      shopBuys: { heal: 0, maxhp: 0, atk: 0, spd: 0 },
       slot: 0,
       hue: 0,
       equippedIds: [],
@@ -233,7 +248,46 @@ export class GameEngine {
     };
   }
 
-  startRun({ mode, stageIndex, heroId, shopLevels, equippedRelics = [], ownedRelics = [], coop = null }) {
+  _applySavedHeroGear(p, gear) {
+    if (!p || !gear || typeof gear !== 'object') return;
+    const coins = Math.max(0, Math.floor(Number(gear.coins) || 0));
+    const hpLv = clamp(Math.floor(Number(gear.maxhp) || 0), 0, 10);
+    const atkLv = clamp(Math.floor(Number(gear.atk) || 0), 0, 10);
+    const spdLv = clamp(Math.floor(Number(gear.spd) || 0), 0, 8);
+    p.coins = coins;
+    p.shopBuys = { heal: 0, maxhp: hpLv, atk: atkLv, spd: spdLv };
+    if (hpLv > 0) {
+      p.maxHp += hpLv * 22;
+      p.hp = p.maxHp;
+    }
+    if (atkLv > 0) p.atkMult += atkLv * 0.08;
+    if (spdLv > 0) {
+      p.atkSpeedMult += spdLv * 0.06;
+      p.speedMult += spdLv * 0.05;
+    }
+  }
+
+  _extractHeroGear(p) {
+    return {
+      heroId: p.cfg.id,
+      coins: Math.max(0, Math.floor(p.coins || 0)),
+      maxhp: clamp(Math.floor(p.shopBuys?.maxhp || 0), 0, 10),
+      atk: clamp(Math.floor(p.shopBuys?.atk || 0), 0, 10),
+      spd: clamp(Math.floor(p.shopBuys?.spd || 0), 0, 8),
+    };
+  }
+
+  _emitLocalHeroGear() {
+    if (!this.player) return;
+    const g = this._extractHeroGear(this.player);
+    const sig = `${g.heroId}:${g.coins}:${g.maxhp}:${g.atk}:${g.spd}`;
+    if (sig !== this._lastGearSaveSig) {
+      this._lastGearSaveSig = sig;
+      this.cb.onHeroGearSave?.(g.heroId, g);
+    }
+  }
+
+  startRun({ mode, stageIndex, heroId, shopLevels, equippedRelics = [], ownedRelics = [], heroGearMap = {}, coop = null }) {
     this.mode = mode;
     this.stageIndex = clamp(stageIndex, 0, STAGES.length - 1);
     this.stage = STAGES[this.stageIndex];
@@ -245,6 +299,7 @@ export class GameEngine {
     this.droppedRelicId = null;
     this.relicDrops = {};
     this._relicRolled = false;
+    this._lastGearSaveSig = '';
     this.isCoop = !!coop;
     this.isNetClient = !!(coop && !coop.isHost);
     this.selfPlayerId = coop ? coop.selfId : 'local';
@@ -256,12 +311,13 @@ export class GameEngine {
         this._createHeroEntity(r.id, r.name, r.heroId, shopLevels, startLevel, idx)
       );
       this.player = this.players.find((p) => p.id === this.selfPlayerId) || this.players[0];
-      this._assignCoopIdentity(coop.roster);
+      this._assignCoopIdentity(coop.roster, heroGearMap);
     } else {
       const soloHero = this._createHeroEntity('local', HEROES[heroId]?.name || 'RAKA', heroId, shopLevels, startLevel, 0.5);
       soloHero.x = 0;
       soloHero.equippedIds = this.equippedRelics;
       soloHero.ownedIds = this.ownedRelics;
+      this._applySavedHeroGear(soloHero, heroGearMap?.[soloHero.cfg.id]);
       this.players = [soloHero];
       this.player = soloHero;
     }
@@ -339,7 +395,7 @@ export class GameEngine {
     requestAnimationFrame((ts) => this._loop(ts));
   }
 
-  _assignCoopIdentity(roster) {
+  _assignCoopIdentity(roster, heroGearMap = {}) {
     const HUES = [0, 150, 230, 310];
     const seen = {};
     const validRelic = new Set(RELICS.map((r) => r.id));
@@ -352,6 +408,10 @@ export class GameEngine {
       const owned = (Array.isArray(r.owned) ? r.owned : []).filter((id) => validRelic.has(id));
       p.ownedIds = owned;
       p.equippedIds = (Array.isArray(r.relics) ? r.relics : []).filter((id) => owned.includes(id)).slice(0, 2);
+      const savedGear = p.id === this.selfPlayerId
+        ? (heroGearMap?.[p.cfg.id] || r.gear)
+        : r.gear;
+      this._applySavedHeroGear(p, savedGear);
     });
   }
 
@@ -1189,6 +1249,15 @@ export class GameEngine {
     this.pickups.push({ kind: 'heal', x: room.cx - 18, y: room.cy, val: 32 });
     this.pickups.push({ kind: 'coin', x: room.cx, y: room.cy + 22, val: this._coinValue(8) });
     this.pickups.push({ kind: 'xp', x: room.cx + 18, y: room.cy, val: 34, shards: 4 });
+    // Spawn Pre-Boss Merchant Camp inside Mission Room right before Boss Gate!
+    if (room.isPreBoss) {
+      const mx = room.cx + 165;
+      const my = room.y1 + 92;
+      if (!this.merchants.some((m) => dist(m.x, m.y, mx, my) < 40)) {
+        this.merchants.push({ x: mx, y: my, radius: 48 });
+        this.addFloatText(mx, my - 34, '🛒 PEDAGANG MEDIS MUNCUL!', '#fde047', 14);
+      }
+    }
     this._syncHud();
   }
 
@@ -1576,6 +1645,7 @@ export class GameEngine {
     if (this.timeStopTimer > 0) this.timeStopTimer = Math.max(0, this.timeStopTimer - dt);
     this._updateEffects(dt);
     this._tickUpgradeTimer(dt);
+    this._updateMerchants();
 
     this.netInputTimer -= dt;
     if (this.netInputTimer <= 0) {
@@ -1690,6 +1760,14 @@ export class GameEngine {
         lp.hue = sp.hue || 0;
         lp.slot = sp.slot || 0;
         lp.coins = sp.co || 0;
+        if (Array.isArray(sp.gb)) {
+          lp.shopBuys = {
+            heal: sp.gb[0] || 0,
+            maxhp: sp.gb[1] || 0,
+            atk: sp.gb[2] || 0,
+            spd: sp.gb[3] || 0,
+          };
+        }
 
         if (lp.id === this.selfPlayerId && sp.level > prevLv && this._getAvailableUpgrades(lp).length > 0) {
           this.pendingLevelUps += (sp.level - prevLv);
@@ -1698,6 +1776,10 @@ export class GameEngine {
         }
       }
       this.player = this.players.find((x) => x.id === this.selfPlayerId) || this.players[0];
+      this._emitLocalHeroGear();
+    }
+    if (Array.isArray(snap.mc)) {
+      this.merchants = snap.mc.map((m) => ({ x: m[0], y: m[1], radius: 48 }));
     }
 
     this.enemies = (snap.enemies || []).map((se) => ({
@@ -1762,6 +1844,7 @@ export class GameEngine {
       range: s.r,
       weapon: s.w,
       finisher: !!s.f,
+      dirSign: s.d || 1,
       life: s.l * 0.2,
       maxLife: 0.2,
     }));
@@ -1778,6 +1861,7 @@ export class GameEngine {
         this.gateRows[idx].right.val = g.rv;
       });
     }
+    this._updateMerchants();
   }
 
   _buildWorldSnapshot() {
@@ -1822,7 +1906,9 @@ export class GameEngine {
         hue: p.hue,
         slot: p.slot,
         co: p.coins || 0,
+        gb: [p.shopBuys?.heal || 0, p.shopBuys?.maxhp || 0, p.shopBuys?.atk || 0, p.shopBuys?.spd || 0],
       })),
+      mc: this.merchants.map((m) => [Math.round(m.x), Math.round(m.y)]),
       enemies: this.enemies.map((e) => ({
         b: e.isBoss,
         el: e.isElite,
@@ -1881,6 +1967,7 @@ export class GameEngine {
         r: s.range,
         w: s.weapon,
         f: s.finisher ? 1 : 0,
+        d: s.dirSign || 1,
         l: Number(clamp(s.life / s.maxLife, 0, 1).toFixed(2)),
       })),
       souls: this.shadowSouls.map((s) => ({ x: Math.round(s.x), y: Math.round(s.y), life: Number(s.life.toFixed(1)) })),
@@ -1931,12 +2018,13 @@ export class GameEngine {
         }
       }
 
-      // Auto-pull straggling teammate if > 780px behind lead player outside locked combat rooms
+      // Auto-pull straggling teammate if > 1680px behind lead player (never pull while shopping in Treasure Room!)
       if (this.lockedRoomId === -1) {
         const lead = this.players.find((x) => !x.downed) || this.players[0];
         if (lead) {
           this.players.forEach((p, idx) => {
-            if (p !== lead && dist(p.x, p.y, lead.x, lead.y) > 780) {
+            const inTreasure = this._findRoomContaining(p.x, p.y, 0)?.kind === 'TREASURE';
+            if (p !== lead && !inTreasure && dist(p.x, p.y, lead.x, lead.y) > 1680) {
               const a = (idx / Math.max(1, this.players.length)) * Math.PI * 2;
               p.x = lead.x + Math.cos(a) * 44;
               p.y = lead.y + Math.sin(a) * 44;
@@ -2116,31 +2204,49 @@ export class GameEngine {
     }
   }
 
-  // ================= TOKO PEDAGANG LABIRIN (KOIN) =================
+  // ================= TOKO PEDAGANG LABIRIN (KOIN & GEAR PERMANEN KARAKTER) =================
 
   _coinValue(base) {
-    const mult = 1 + this.stageIndex * 0.012 + (this.dungeonFloor - 1) * 0.08;
+    const mult = 1 + this.stageIndex * 0.015 + (this.dungeonFloor - 1) * 0.08;
     return Math.max(1, Math.round(base * mult));
   }
 
-  _shopInfo() {
-    const p = this.player;
+  _shopInfoForHero(p = this.player) {
     if (!p || p.downed || !this.merchants.length) return null;
-    const near = this.merchants.find((m) => dist(p.x, p.y, m.x, m.y) <= m.radius + 40);
+    const near = this.merchants.find((m) => dist(p.x, p.y, m.x, m.y) <= (m.radius || 46) + 46);
     if (!near) return null;
     const items = RUN_SHOP.map((it) => {
-      const bought = p.shopBuys[it.id] || 0;
+      const bought = p.shopBuys?.[it.id] || 0;
       const price = it.base + bought * it.step;
       const maxed = bought >= it.max;
-      return { id: it.id, icon: it.icon, label: it.label, price, maxed, affordable: !maxed && p.coins >= price };
+      const hpFull = it.id === 'heal' && p.hp >= p.maxHp;
+      return {
+        id: it.id,
+        icon: it.icon,
+        label: it.label,
+        sub: it.sub,
+        persistent: !!it.persistent,
+        bought,
+        max: it.max,
+        price,
+        maxed,
+        hpFull,
+        affordable: !maxed && !hpFull && (p.coins || 0) >= price,
+      };
     });
-    return { coins: p.coins, items };
+    return {
+      heroId: p.cfg.id,
+      heroName: p.cfg.name,
+      coins: p.coins || 0,
+      hp: Math.ceil(p.hp),
+      maxHp: p.maxHp,
+      items,
+    };
   }
 
   _updateMerchants() {
     if (!this.cb.onShopNear) return;
-    let info = null;
-    if (!this.isNetClient && this.lockedRoomId === -1) info = this._shopInfo();
+    const info = this.lockedRoomId === -1 ? this._shopInfoForHero(this.player) : null;
     const sig = info ? JSON.stringify(info) : '';
     if (sig !== this._shopSig) {
       this._shopSig = sig;
@@ -2148,41 +2254,77 @@ export class GameEngine {
     }
   }
 
-  buyShopItem(id) {
-    if (this.isNetClient || !this.running) return false;
-    const p = this.player;
-    const info = this._shopInfo();
+  _executeShopPurchase(p, id) {
+    if (!p || p.downed || this.lockedRoomId !== -1) return false;
+    const info = this._shopInfoForHero(p);
     if (!info) return false;
     const it = info.items.find((i) => i.id === id);
     if (!it || it.maxed) return false;
-    if (p.coins < it.price) {
-      this.addFloatText(p.x, p.y - 34, '🪙 Koin kurang!', '#f87171', 13);
+    if ((p.coins || 0) < it.price) {
+      if (p === this.player) this.addFloatText(p.x, p.y - 34, '🪙 Koin belum cukup!', '#f87171', 13);
       return false;
     }
     if (id === 'heal' && p.hp >= p.maxHp) {
-      this.addFloatText(p.x, p.y - 34, 'HP sudah penuh', '#94a3b8', 13);
+      if (p === this.player) this.addFloatText(p.x, p.y - 34, '❤️ Darah sudah penuh!', '#94a3b8', 13);
       return false;
     }
     p.coins -= it.price;
     p.shopBuys[id] = (p.shopBuys[id] || 0) + 1;
     if (id === 'heal') {
-      const amt = Math.round(p.maxHp * 0.45);
+      const amt = Math.round(p.maxHp * 0.5);
       p.hp = Math.min(p.maxHp, p.hp + amt);
-      this.addFloatText(p.x, p.y - 34, `🩸 +${amt} HP`, '#4ade80', 15);
+      this.addFloatText(p.x, p.y - 34, `🩸 +${amt} HP!`, '#4ade80', 15);
     } else if (id === 'maxhp') {
-      p.maxHp += 20;
-      p.hp += 20;
-      this.addFloatText(p.x, p.y - 34, '❤️ MAX HP +20', '#4ade80', 15);
+      p.maxHp += 22;
+      p.hp += 22;
+      this.addFloatText(p.x, p.y - 34, `🛡️ ${p.cfg.name}: MAX HP +22 (Tersimpan!)`, '#4ade80', 14);
     } else if (id === 'atk') {
       p.atkMult += 0.08;
-      this.addFloatText(p.x, p.y - 34, '⚔️ ATK +8%', '#fde047', 15);
+      this.addFloatText(p.x, p.y - 34, `⚔️ ${p.cfg.name}: ATK +8% (Tersimpan!)`, '#fde047', 14);
+    } else if (id === 'spd') {
+      p.atkSpeedMult += 0.06;
+      p.speedMult += 0.05;
+      this.addFloatText(p.x, p.y - 34, `⚡ ${p.cfg.name}: SPD +6% (Tersimpan!)`, '#38bdf8', 14);
     }
-    this.sound.playGem?.();
-    this.sound.hapticTap?.();
-    this._spawnBurst(p.x, p.y, '#fde047', 10);
+    if (p === this.player) {
+      this.sound.playGem?.();
+      this.sound.hapticTap?.();
+      this._emitLocalHeroGear();
+    }
+    this._spawnBurst(p.x, p.y, '#fde047', 12);
     this._shopSig = '';
     this._syncHud();
     return true;
+  }
+
+  buyShopItem(id) {
+    if (!this.running || !this.player) return false;
+    if (this.isNetClient) {
+      const info = this._shopInfoForHero(this.player);
+      const it = info?.items.find((i) => i.id === id);
+      if (!it || it.maxed) return false;
+      if ((this.player.coins || 0) < it.price) {
+        this.addFloatText(this.player.x, this.player.y - 34, '🪙 Koin belum cukup!', '#f87171', 13);
+        return false;
+      }
+      if (id === 'heal' && this.player.hp >= this.player.maxHp) {
+        this.addFloatText(this.player.x, this.player.y - 34, '❤️ Darah sudah penuh!', '#94a3b8', 13);
+        return false;
+      }
+      this.sound.playGem?.();
+      this.sound.hapticTap?.();
+      this.cb.onSendShopBuy?.(id);
+      return true;
+    }
+    return this._executeShopPurchase(this.player, id);
+  }
+
+  receiveRemoteShopBuy(peerId, itemId) {
+    if (!this.isCoop || this.isNetClient) return;
+    const p = this.players.find((x) => x.id === peerId);
+    if (p && itemId) {
+      this._executeShopPurchase(p, itemId);
+    }
   }
 
   _updateShadowSouls(dt) {
@@ -2463,6 +2605,19 @@ export class GameEngine {
     return { x: p.facingX, y: p.facingY };
   }
 
+  _pushHeroSwing(p, spec) {
+    for (let i = this.swings.length - 1; i >= 0; i--) {
+      if (this.swings[i].owner === p) this.swings.splice(i, 1);
+    }
+    this.swings.push({
+      owner: p,
+      x: p.x,
+      y: p.y,
+      ...spec,
+    });
+    if (this.swings.length > 16) this.swings.shift();
+  }
+
   _performPrimaryAttack(p) {
     p.combatActiveTimer = 1.85;
     const odAspd = (p.overdriveTimer > 0 ? 1.6 : 1.0) * (p.hasteTimer > 0 ? 1.25 : 1.0);
@@ -2480,13 +2635,26 @@ export class GameEngine {
 
     if (p.cfg.attackType === 'ranged_bow') {
       const dir = this._findAimDirection(p, 410);
+      const aimAng = Math.atan2(dir.y, dir.x);
       const roll = this._calcHeroDamage(p, comboMult);
       this.sound.playArrow();
+
+      this._pushHeroSwing(p, {
+        angle: aimAng,
+        arcHalf: 0,
+        range: 36,
+        weapon: RANGED_CAST_WEAPON[heroId] || 'bow',
+        dirSign: 1,
+        finisher: isFinisher,
+        life: 0.21,
+        maxLife: 0.21,
+      });
 
       let projColor = isFinisher ? '#38bdf8' : '#fde047';
       let projSpeed = isFinisher ? 590 : 530;
       let projRadius = isFinisher ? 12 : 8;
       let projPierce = isFinisher ? 4 : 2;
+      const projShape = WEAPON_BY_HERO[heroId] || 'arrow';
 
       if (heroId === 'nyxara') {
         projColor = isFinisher ? '#e0f2fe' : '#38bdf8';
@@ -2504,8 +2672,9 @@ export class GameEngine {
 
       this.projectiles.push({
         owner: p,
-        x: p.x + dir.x * 16,
-        y: p.y + dir.y * 16,
+        shape: projShape,
+        x: p.x + dir.x * 18,
+        y: p.y + dir.y * 18,
         vx: dir.x * projSpeed,
         vy: dir.y * projSpeed,
         radius: projRadius,
@@ -2518,14 +2687,15 @@ export class GameEngine {
       });
 
       if (p.level >= 3 || isFinisher || p.overdriveTimer > 0) {
-        const baseAng = Math.atan2(dir.y, dir.x);
         [-0.14, 0.14].forEach((off) => {
           this.projectiles.push({
             owner: p,
-            x: p.x, y: p.y,
-            vx: Math.cos(baseAng + off) * (projSpeed * 0.94),
-            vy: Math.sin(baseAng + off) * (projSpeed * 0.94),
-            radius: 6,
+            shape: projShape,
+            x: p.x + Math.cos(aimAng + off) * 14,
+            y: p.y + Math.sin(aimAng + off) * 14,
+            vx: Math.cos(aimAng + off) * (projSpeed * 0.94),
+            vy: Math.sin(aimAng + off) * (projSpeed * 0.94),
+            radius: Math.max(6, projRadius - 2),
             dmg: Math.max(1, Math.round(roll.dmg * 0.55)),
             crit: false,
             pierce: 1,
@@ -2543,56 +2713,44 @@ export class GameEngine {
     }
 
     // Melee 3-Hit Combo (Raka, Kael, Garan, Damian)
-    const range = Math.round(p.cfg.attackRange * (isFinisher ? 1.32 : 1.0) * (p.overdriveTimer > 0 ? 1.18 : 1.0));
+    const range = Math.round(p.cfg.attackRange * (isFinisher ? 1.28 : 1.0) * (p.overdriveTimer > 0 ? 1.16 : 1.0));
     const dir = this._findAimDirection(p, range * 1.7);
     const angle = Math.atan2(dir.y, dir.x);
-    const baseArc = p.cfg.attackType === 'melee_wide' ? 1.25 : p.cfg.attackType === 'melee_spear' ? 0.65 : 0.95;
-    const arcHalf = isFinisher ? Math.min(Math.PI, baseArc * 1.45) : baseArc;
+    const baseArc = p.cfg.attackType === 'melee_wide' ? 1.18 : p.cfg.attackType === 'melee_spear' ? 0.65 : 0.96;
+    const arcHalf = isFinisher ? Math.min(2.15, baseArc * 1.32) : baseArc;
     const knock = (p.cfg.attackType === 'melee_spear' ? 210 : 125) * (isFinisher ? 1.5 : 1.0);
 
     this.sound.playSlash();
-    const swingLife = isFinisher ? 0.24 : 0.18;
-    this.swings.push({
-      owner: p,
-      x: p.x,
-      y: p.y,
+    const swingLife = isFinisher ? 0.28 : 0.22;
+    this._pushHeroSwing(p, {
       angle,
       arcHalf,
       range,
       weapon: WEAPON_BY_HERO[heroId] || 'sword',
+      dirSign: step === 1 ? -1 : 1,
       finisher: isFinisher,
       life: swingLife,
       maxLife: swingLife,
     });
-    if (this.swings.length > 14) this.swings.shift();
-    this.slashes.push({
-      x: p.x + dir.x * (isFinisher ? 24 : 18),
-      y: p.y + dir.y * (isFinisher ? 24 : 18),
-      angle,
-      arcHalf,
-      radius: range,
-      color: isFinisher ? '#fde047' : p.cfg.color,
-      life: isFinisher ? 0.2 : 0.14,
-      maxLife: isFinisher ? 0.2 : 0.14,
-    });
 
-    // Launch wave projectile on Finisher, Overdrive, or near Power-Gates!
+    // Launch weapon-themed wave projectile on Finisher, Overdrive, or near Power-Gates!
     const nearGate = this.gateRows.some((g) => !g.triggered && dist(p.x, p.y, g.cx, g.y) < 260);
     if (nearGate || p.overdriveTimer > 0 || isFinisher) {
       const waveRoll = this._calcHeroDamage(p, p.overdriveTimer > 0 ? 0.95 : 0.78);
       this.projectiles.push({
         owner: p,
-        x: p.x + dir.x * 16,
-        y: p.y + dir.y * 16,
-        vx: dir.x * 470,
-        vy: dir.y * 470,
+        shape: MELEE_WAVE_SHAPE[heroId] || 'wave',
+        x: p.x + dir.x * 18,
+        y: p.y + dir.y * 18,
+        vx: dir.x * 480,
+        vy: dir.y * 480,
         radius: isFinisher ? 14 : 11,
         dmg: waveRoll.dmg,
         crit: waveRoll.crit,
         pierce: p.overdriveTimer > 0 ? 3 : 2,
         hitIds: new Set(),
         color: p.overdriveTimer > 0 ? '#fde047' : p.cfg.color,
-        life: 0.6,
+        life: 0.62,
       });
     }
 
@@ -2656,6 +2814,7 @@ export class GameEngine {
       const a = baseA + off;
       this.projectiles.push({
         owner: p,
+        shape: 'crystal',
         x: p.x,
         y: p.y,
         vx: Math.cos(a) * 600,
@@ -2675,6 +2834,7 @@ export class GameEngine {
     const roll = this._calcHeroDamage(p, 0.65);
     this.projectiles.push({
       owner: p,
+      shape: 'shadow_blade',
       x: p.x - dir.y * 12,
       y: p.y + dir.x * 12,
       vx: dir.x * 540,
@@ -2698,6 +2858,7 @@ export class GameEngine {
       const a = target ? Math.atan2(target.y - prism.y, target.x - prism.x) + (k - 1) * 0.12 : (k / 3) * Math.PI * 2;
       this.projectiles.push({
         owner,
+        shape: 'crystal',
         x: prism.x, y: prism.y,
         vx: Math.cos(a) * 560, vy: Math.sin(a) * 560,
         radius: 9, dmg: Math.round(dmg * 1.15), crit: true,
@@ -2746,10 +2907,21 @@ export class GameEngine {
       const dir = this._findAimDirection(p, 360);
       const baseA = Math.atan2(dir.y, dir.x);
       const roll = this._calcHeroDamage(p, 1.8);
+      this._pushHeroSwing(p, {
+        angle: baseA,
+        arcHalf: 1.45,
+        range: Math.round(p.cfg.attackRange * 1.3),
+        weapon: 'sword',
+        dirSign: 1,
+        finisher: true,
+        life: 0.24,
+        maxLife: 0.24,
+      });
       [-0.22, 0, 0.22].forEach((off) => {
         const a = baseA + off;
         this.projectiles.push({
           owner: p,
+          shape: 'fire_slash',
           x: p.x, y: p.y,
           vx: Math.cos(a) * 410, vy: Math.sin(a) * 410,
           radius: 18, dmg: roll.dmg, crit: true,
@@ -3663,6 +3835,10 @@ export class GameEngine {
 
       if (e.isElite) {
         this.sound.hapticImpact();
+        if (!this._soulHintShown) {
+          this._soulHintShown = true;
+          this.addFloatText(e.x, e.y - 60, '◐ INJAK JIWA UNGU = REKRUT PRAJURIT BAYANGAN (14d)!', '#c084fc', 13);
+        }
         if (e.affix === 'MOLTEN') {
           this.telegraphs.push({
             friendly: false,
@@ -3767,6 +3943,7 @@ export class GameEngine {
         } else if (pk.kind === 'coin') {
           this.sound.playGem();
           collector.coins = (collector.coins || 0) + (pk.val || 1);
+          if (collector === this.player) this._emitLocalHeroGear();
         } else if (pk.kind === 'heal') {
           this.sound.playGate(true);
           collector.hp = Math.min(collector.maxHp, collector.hp + pk.val);
@@ -3849,11 +4026,14 @@ export class GameEngine {
     this.cb.onBossUpdate(null);
     const shardsBy = {};
     const levelBy = {};
+    const gearBy = {};
     for (const p of this.players) {
       const bonus = victory ? this.stage.rewardShards : Math.floor(p.shards * 0.25);
       shardsBy[p.id] = p.shards + bonus;
       levelBy[p.id] = p.level;
+      gearBy[p.id] = this._extractHeroGear(p);
     }
+    this._emitLocalHeroGear();
     const bonusShards = victory ? this.stage.rewardShards : Math.floor(this.player.shards * 0.25);
     const res = {
       victory,
@@ -3866,6 +4046,7 @@ export class GameEngine {
       shards: this.player.shards + bonusShards,
       shardsBy,
       levelBy,
+      gearBy,
       relicBy: this.relicDrops,
       droppedRelicId: victory ? this.droppedRelicId : (this.mode === 'free' ? this.droppedRelicId : null),
     };
@@ -4337,42 +4518,135 @@ export class GameEngine {
           const a = p.orbitAngle + (i / p.orbitBlades) * Math.PI * 2;
           const ox = p.x + Math.cos(a) * orbR;
           const oy = p.y + Math.sin(a) * orbR;
-          ctx.fillStyle = evolvedOrb ? '#ef4444' : '#c084fc';
-          const sz = evolvedOrb ? 16 : 12;
-          ctx.fillRect(ox - sz / 2, oy - sz / 2, sz, sz);
+          ctx.save();
+          ctx.translate(ox, oy);
+          ctx.rotate(a + Math.PI / 2 + this.time * 5);
+          const sc = evolvedOrb ? 1.25 : 1.0;
+          ctx.scale(sc, sc);
+          // Curved Eclipse Scythe / Chakram blade
+          ctx.fillStyle = evolvedOrb ? '#ef4444' : '#a855f7';
+          ctx.beginPath();
+          ctx.arc(0, 0, 11, -1.35, 1.35);
+          ctx.quadraticCurveTo(3, 0, 7.5, -8.2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = evolvedOrb ? '#fde047' : '#f5d0fe';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(0, 0, 11, -1.25, 1.25);
+          ctx.stroke();
           ctx.fillStyle = '#fde047';
-          ctx.fillRect(ox - 4, oy - 4, 8, 8);
+          ctx.beginPath();
+          ctx.arc(0, 0, 3, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
         }
       }
     }
 
-    // Weapon swings (pedang / belati / tombak / palu terlihat di tangan hero)
+    // Authentic Weapon Swings & Ranged Cast Animations for ALL 8 Heroes
+    const weaponGlow = {
+      dagger: { outer: '168,85,247', inner: '245,208,254', edge: '#f5d0fe' },
+      sword: { outer: '249,115,22', inner: '253,224,71', edge: '#fef08a' },
+      hammer: { outer: '56,189,248', inner: '250,204,21', edge: '#e0f2fe' },
+      spear: { outer: '56,189,248', inner: '254,240,138', edge: '#ffffff' },
+    };
     for (const sw of this.swings) {
       const t = 1 - clamp(sw.life / sw.maxLife, 0, 1);
       const ox = sw.owner ? sw.owner.x : sw.x;
       const oy = sw.owner ? sw.owner.y : sw.y;
+      const fade = t > 0.78 ? clamp((1 - t) / 0.22, 0, 1) : 1;
+      const sign = sw.dirSign || 1;
+      const pal = weaponGlow[sw.weapon] || weaponGlow.sword;
+
       ctx.save();
       ctx.translate(ox, oy);
-      ctx.globalAlpha = t > 0.82 ? clamp((1 - t) / 0.18, 0, 1) : 1;
-      if (sw.weapon === 'spear') {
-        const len = sw.range * (0.4 + 0.75 * Math.sin(Math.min(1, t) * Math.PI));
+
+      if (sw.weapon === 'bow' || sw.weapon === 'mirror_orb' || sw.weapon === 'dragon_maw' || sw.weapon === 'cosmic_halo') {
         ctx.rotate(sw.angle);
-        this._drawWeaponShape(ctx, 'spear', len, sw.finisher);
-      } else if (sw.weapon === 'dagger') {
-        const arc = Math.min(sw.arcHalf, 0.95);
-        const len = sw.range * 0.78;
-        ctx.save();
-        ctx.rotate(sw.angle + (t * 2 - 1) * arc);
-        this._drawWeaponShape(ctx, 'dagger', len, sw.finisher);
-        ctx.restore();
-        ctx.save();
-        ctx.rotate(sw.angle - (t * 2 - 1) * arc * 0.8);
-        this._drawWeaponShape(ctx, 'dagger', len * 0.9, sw.finisher);
-        ctx.restore();
+        ctx.globalAlpha = fade;
+        this._drawRangedCastVisual(ctx, sw.weapon, t, sw.finisher);
+      } else if (sw.weapon === 'spear') {
+        const thrustCurve = Math.sin(Math.min(1, t * 1.15) * Math.PI);
+        const reach = sw.range * (0.42 + 0.68 * thrustCurve);
+        ctx.rotate(sw.angle);
+        // Wind-piercing thrust cone + sonic shock rings
+        ctx.fillStyle = `rgba(${pal.outer},${0.24 * fade})`;
+        ctx.beginPath();
+        ctx.moveTo(14, -12);
+        ctx.lineTo(reach + 14, 0);
+        ctx.lineTo(14, 12);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = `rgba(255,255,255,${0.65 * fade})`;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.ellipse(24 + reach * 0.38, 0, 4, 10 * fade, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = fade;
+        ctx.translate(8, 0);
+        this._drawWeaponShape(ctx, 'spear', reach, sw.finisher, 1);
       } else {
-        const arc = Math.min(sw.arcHalf, 2.4);
-        ctx.rotate(sw.angle + (t * 2 - 1) * arc);
-        this._drawWeaponShape(ctx, sw.weapon, sw.range * 0.92, sw.finisher);
+        // Tapered Crescent Slash Trail (needle-sharp tail -> broad glowing leading blade edge!)
+        const arc = Math.min(sw.arcHalf, 2.15) * (sw.weapon === 'dagger' ? 0.92 : 1.0);
+        const angAt = (tt) => sw.angle + sign * ((1 - Math.pow(1 - clamp(tt, 0, 1), 2.2)) * 2 - 1) * arc;
+        const a1 = angAt(t);
+        const a0 = angAt(Math.max(0, t - 0.52));
+        const midA = (a0 + a1) * 0.5;
+        const outerR = sw.weapon === 'dagger' ? sw.range * 0.88 : sw.range * 0.96;
+        const tipInnerR = outerR * (sw.weapon === 'dagger' ? 0.72 : 0.64);
+        const midInnerR = outerR * (sw.weapon === 'dagger' ? 0.58 : 0.48);
+
+        // Outer elemental crescent
+        ctx.fillStyle = `rgba(${pal.outer},${0.34 * fade})`;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a0) * outerR * 0.94, Math.sin(a0) * outerR * 0.94);
+        ctx.quadraticCurveTo(Math.cos(midA) * outerR * 1.08, Math.sin(midA) * outerR * 1.08, Math.cos(a1) * outerR, Math.sin(a1) * outerR);
+        ctx.lineTo(Math.cos(a1) * tipInnerR, Math.sin(a1) * tipInnerR);
+        ctx.quadraticCurveTo(Math.cos(midA) * midInnerR, Math.sin(midA) * midInnerR, Math.cos(a0) * outerR * 0.94, Math.sin(a0) * outerR * 0.94);
+        ctx.closePath();
+        ctx.fill();
+
+        // Bright inner core crescent
+        ctx.fillStyle = `rgba(${pal.inner},${0.45 * fade})`;
+        ctx.beginPath();
+        ctx.moveTo(Math.cos(a0) * outerR * 0.95, Math.sin(a0) * outerR * 0.95);
+        ctx.quadraticCurveTo(Math.cos(midA) * outerR * 1.03, Math.sin(midA) * outerR * 1.03, Math.cos(a1) * outerR * 0.99, Math.sin(a1) * outerR * 0.99);
+        ctx.lineTo(Math.cos(a1) * (outerR * 0.84), Math.sin(a1) * (outerR * 0.84));
+        ctx.quadraticCurveTo(Math.cos(midA) * (outerR * 0.76), Math.sin(midA) * (outerR * 0.76), Math.cos(a0) * outerR * 0.95, Math.sin(a0) * outerR * 0.95);
+        ctx.closePath();
+        ctx.fill();
+
+        // Razor-sharp gleaming outer rim
+        ctx.strokeStyle = pal.edge;
+        ctx.globalAlpha = 0.85 * fade;
+        ctx.lineWidth = sw.finisher ? 2.6 : 1.8;
+        ctx.beginPath();
+        ctx.arc(0, 0, outerR, a0, a1, sign < 0);
+        ctx.stroke();
+
+        // Damian Hammer electric spark crackles along the swing
+        if (sw.weapon === 'hammer') {
+          ctx.strokeStyle = '#7dd3fc';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          const sx = Math.cos(midA) * (outerR * 0.88);
+          const sy = Math.sin(midA) * (outerR * 0.88);
+          ctx.moveTo(sx - 7, sy - 5);
+          ctx.lineTo(sx + 2, sy + 2);
+          ctx.lineTo(sx - 2, sy + 7);
+          ctx.lineTo(sx + 8, sy + 10);
+          ctx.stroke();
+        }
+
+        // Single crisp weapon blade held outside hero's hand (never crosses itself!)
+        ctx.save();
+        ctx.globalAlpha = fade;
+        ctx.rotate(a1);
+        ctx.translate(13, 0);
+        const bladeLen = sw.weapon === 'dagger' ? Math.min(54, sw.range * 0.68) : sw.range * 0.84;
+        this._drawWeaponShape(ctx, sw.weapon, bladeLen, sw.finisher, sign);
+        ctx.restore();
       }
       ctx.restore();
     }
@@ -4469,75 +4743,210 @@ export class GameEngine {
     this._drawMinimap(ctx);
   }
 
-  _drawWeaponShape(ctx, weapon, len, finisher) {
+  _drawRangedCastVisual(ctx, kind, t, finisher) {
+    ctx.save();
+    if (kind === 'bow') {
+      // Mina's Golden-Cyan Spirit Recurve Bow + vibrating bowstring!
+      const pull = (1 - t) * 7;
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(14, -15);
+      ctx.lineTo(11 - pull, 0);
+      ctx.lineTo(14, 15);
+      ctx.stroke();
+
+      ctx.strokeStyle = finisher ? '#38bdf8' : '#facc15';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(9, 0, 16, -1.18, 1.18);
+      ctx.stroke();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(25, 0, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (kind === 'mirror_orb') {
+      // Nyxara's Floating Crystal Mirror Sigil
+      ctx.translate(20, 0);
+      ctx.rotate(this.time * 6);
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-7, -7, 14, 14);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = 'rgba(224,242,254,0.75)';
+      ctx.fillRect(-5, -5, 10, 10);
+    } else if (kind === 'dragon_maw') {
+      // Ignis's Emerald Dragon-Claw Flame Burst
+      ctx.fillStyle = 'rgba(74,222,128,0.55)';
+      ctx.beginPath();
+      ctx.moveTo(12, -9);
+      ctx.lineTo(28 + (1 - t) * 8, 0);
+      ctx.lineTo(12, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      // Vael's Radiant Celestial Spear Halo
+      ctx.translate(19, 0);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, 9 + t * 4, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(-2, -11, 4, 22);
+      ctx.fillRect(-8, -2, 18, 4);
+    }
+    ctx.restore();
+  }
+
+  _drawWeaponShape(ctx, weapon, len, finisher, sign = 1) {
     ctx.save();
     if (finisher) {
       ctx.shadowColor = '#fde047';
-      ctx.shadowBlur = 10;
+      ctx.shadowBlur = 11;
     }
     if (weapon === 'spear') {
-      ctx.fillStyle = '#a16207';
-      ctx.fillRect(-6, -1.6, Math.max(8, len - 14), 3.2);
-      ctx.fillStyle = '#ef4444';
-      ctx.fillRect(len - 24, -3.5, 6, 7);
+      // Garan's Winged Halberd-Spear
+      const shaftEnd = Math.max(14, len - 20);
+      ctx.fillStyle = '#78350f';
+      ctx.fillRect(-10, -2, shaftEnd + 10, 4);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(shaftEnd - 10, -2.5, 4, 5);
+      // Crimson tassel & twin golden halberd wings
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.moveTo(shaftEnd - 4, -3);
+      ctx.lineTo(shaftEnd - 12, -9);
+      ctx.lineTo(shaftEnd - 2, -6);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(shaftEnd - 2, -9);
+      ctx.lineTo(shaftEnd + 5, 0);
+      ctx.lineTo(shaftEnd - 2, 9);
+      ctx.lineTo(shaftEnd + 1, 0);
+      ctx.closePath();
+      ctx.fill();
+      // Gleaming diamond silver spearhead
       ctx.fillStyle = '#e2e8f0';
       ctx.beginPath();
-      ctx.moveTo(len - 16, -6);
-      ctx.lineTo(len + 2, 0);
-      ctx.lineTo(len - 16, 6);
+      ctx.moveTo(shaftEnd, -5.5);
+      ctx.lineTo(len + 6, 0);
+      ctx.lineTo(shaftEnd, 5.5);
+      ctx.lineTo(shaftEnd - 3, 0);
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(len - 14, -1, 10, 2);
+      ctx.beginPath();
+      ctx.moveTo(shaftEnd + 1, -2);
+      ctx.lineTo(len + 4, 0);
+      ctx.lineTo(shaftEnd + 1, 0.5);
+      ctx.closePath();
+      ctx.fill();
     } else if (weapon === 'dagger') {
-      ctx.fillStyle = '#6d28d9';
-      ctx.fillRect(-2, -2, 9, 4);
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(7, -5, 3, 10);
-      ctx.fillStyle = '#cbd5e1';
+      // Raka's Sleek Curved Shadow Katana / Assassin Sabre (oriented so cutting edge leads the swing!)
+      ctx.scale(1, sign);
+      const bLen = Math.max(28, len);
+      // Pommel ring & dark violet wrapped hilt
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(10, -3);
-      ctx.lineTo(len - 6, -3);
-      ctx.lineTo(len, 0);
-      ctx.lineTo(len - 6, 3);
-      ctx.lineTo(10, 3);
+      ctx.arc(-5, 0, 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#3b0764';
+      ctx.fillRect(-3, -2.2, 10, 4.4);
+      // Golden Tsuba guard
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(7, -5.5, 3, 11);
+      // Curved obsidian-violet single-edged blade
+      ctx.fillStyle = '#1e1b4b';
+      ctx.beginPath();
+      ctx.moveTo(10, -2.5);
+      ctx.quadraticCurveTo(bLen * 0.62, -4.2, bLen + 4, 3.2);
+      ctx.quadraticCurveTo(bLen * 0.65, 3.4, 10, 2.8);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(11, -0.8, Math.max(4, len - 20), 1.6);
-    } else if (weapon === 'hammer') {
-      const hx = len * 0.76;
-      ctx.fillStyle = '#78350f';
-      ctx.fillRect(0, -2.5, hx, 5);
-      ctx.fillStyle = '#64748b';
-      ctx.fillRect(hx - 4, -14, 24, 28);
-      ctx.strokeStyle = '#1e293b';
+      // Glowing neon-violet & white razor cutting edge on leading side
+      ctx.strokeStyle = finisher ? '#fde047' : '#e879f9';
       ctx.lineWidth = 2;
-      ctx.strokeRect(hx - 4, -14, 24, 28);
-      ctx.fillStyle = '#facc15';
-      ctx.fillRect(hx + 4, -14, 6, 28);
-      ctx.fillStyle = '#fef9c3';
-      ctx.fillRect(hx + 5, -6, 4, 12);
-    } else {
-      // sword / greatsword
+      ctx.beginPath();
+      ctx.moveTo(10, 2.6);
+      ctx.quadraticCurveTo(bLen * 0.65, 3.6, bLen + 4, 3.2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(14, 1.4);
+      ctx.quadraticCurveTo(bLen * 0.6, 2.1, bLen + 2, 2.6);
+      ctx.stroke();
+    } else if (weapon === 'hammer') {
+      // Damian's Winged Paladin Thunder Warhammer
+      const hx = Math.max(20, len * 0.7);
       ctx.fillStyle = '#78350f';
-      ctx.fillRect(-4, -2.5, 13, 5);
+      ctx.fillRect(-4, -2.5, hx + 6, 5);
       ctx.fillStyle = '#facc15';
-      ctx.fillRect(9, -9, 4, 18);
+      ctx.fillRect(6, -3, 4, 6);
+      ctx.fillRect(hx - 8, -3.5, 5, 7);
+      // Heavy bevelled white-steel & gold warhammer head
       ctx.fillStyle = '#e2e8f0';
       ctx.beginPath();
-      ctx.moveTo(13, -5);
-      ctx.lineTo(len - 10, -5);
-      ctx.lineTo(len, 0);
-      ctx.lineTo(len - 10, 5);
-      ctx.lineTo(13, 5);
+      ctx.moveTo(hx - 5, -15);
+      ctx.lineTo(hx + 17, -13);
+      ctx.lineTo(hx + 17, 13);
+      ctx.lineTo(hx - 5, 15);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = '#ca8a04';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      // Glowing cyan thunder core rune
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(hx + 3, -9, 6, 18);
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(14, -1, Math.max(6, len - 26), 2);
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 1.2;
-      ctx.strokeRect(13, -5, Math.max(8, len - 23), 10);
+      ctx.fillRect(hx + 5, -5, 2.5, 10);
+    } else {
+      // Kael's Blazing Broad Flame Greatsword
+      ctx.scale(1, sign);
+      const bLen = Math.max(34, len);
+      // Ruby pommel & grip
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(-5, 0, 3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#451a03';
+      ctx.fillRect(-3, -2.6, 11, 5.2);
+      // Horned golden crossguard
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.moveTo(7, -10);
+      ctx.lineTo(12, -6);
+      ctx.lineTo(12, 6);
+      ctx.lineTo(7, 10);
+      ctx.lineTo(9, 0);
+      ctx.closePath();
+      ctx.fill();
+      // Broad steel & magma greatsword blade
+      ctx.fillStyle = '#f1f5f9';
+      ctx.beginPath();
+      ctx.moveTo(11, -5.5);
+      ctx.lineTo(bLen - 11, -5);
+      ctx.lineTo(bLen + 5, 0);
+      ctx.lineTo(bLen - 11, 5);
+      ctx.lineTo(11, 5.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      // Molten fuller core
+      ctx.fillStyle = '#ea580c';
+      ctx.fillRect(13, -2, Math.max(10, bLen - 25), 4);
+      ctx.fillStyle = '#fde047';
+      ctx.fillRect(14, -0.9, Math.max(8, bLen - 27), 1.8);
     }
     ctx.restore();
   }
@@ -4547,7 +4956,7 @@ export class GameEngine {
     const hid = pr.owner?.cfg?.id;
     if (!hid) return 'bolt';
     if (pr.owner.cfg.attackType === 'ranged_bow') return WEAPON_BY_HERO[hid] || 'arrow';
-    return 'wave';
+    return MELEE_WAVE_SHAPE[hid] || 'wave';
   }
 
   _drawProjectile(ctx, pr) {
@@ -4558,77 +4967,154 @@ export class GameEngine {
     ctx.translate(pr.x, pr.y);
     ctx.rotate(ang);
     if (shape === 'arrow') {
-      const L = 11 + r * 0.9;
-      ctx.strokeStyle = '#a16207';
-      ctx.lineWidth = 2.5;
+      // Mina's Fletched Spirit Arrow + wind streak
+      const L = 13 + r * 0.9;
+      ctx.strokeStyle = 'rgba(125,211,252,0.38)';
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.moveTo(-L, 0);
-      ctx.lineTo(L - 5, 0);
+      ctx.moveTo(-L - 10, 0);
+      ctx.lineTo(-2, 0);
       ctx.stroke();
-      ctx.fillStyle = '#e2e8f0';
+      // Shaft
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(L - 7, -4.5);
-      ctx.lineTo(L + 5, 0);
-      ctx.lineTo(L - 7, 4.5);
+      ctx.moveTo(-L + 2, 0);
+      ctx.lineTo(L - 4, 0);
+      ctx.stroke();
+      // Barbed crystal arrowhead
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath();
+      ctx.moveTo(L + 6, 0);
+      ctx.lineTo(L - 6, -5);
+      ctx.lineTo(L - 3, 0);
+      ctx.lineTo(L - 6, 5);
       ctx.closePath();
       ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Twin angled tail feathers
       ctx.fillStyle = pr.color;
-      ctx.fillRect(-L, -3.5, 5, 2);
-      ctx.fillRect(-L, 1.5, 5, 2);
+      ctx.beginPath();
+      ctx.moveTo(-L + 5, 0);
+      ctx.lineTo(-L - 1, -4.5);
+      ctx.lineTo(-L + 2, -4.5);
+      ctx.lineTo(-L + 8, 0);
+      ctx.lineTo(-L + 2, 4.5);
+      ctx.lineTo(-L - 1, 4.5);
+      ctx.closePath();
+      ctx.fill();
     } else if (shape === 'crystal') {
-      const L = 9 + r * 0.9;
+      // Nyxara's Multi-Faceted Diamond Mirror Lance
+      const L = 11 + r * 0.95;
+      ctx.fillStyle = 'rgba(56,189,248,0.28)';
+      ctx.beginPath();
+      ctx.moveTo(-L * 1.4, 0);
+      ctx.lineTo(0, -r * 0.45);
+      ctx.lineTo(0, r * 0.45);
+      ctx.closePath();
+      ctx.fill();
+
       ctx.fillStyle = pr.color;
+      ctx.beginPath();
+      ctx.moveTo(L + 3, 0);
+      ctx.lineTo(2, -r * 0.72);
+      ctx.lineTo(-L * 0.85, 0);
+      ctx.lineTo(2, r * 0.72);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.moveTo(L, 0);
-      ctx.lineTo(0, -r * 0.7);
-      ctx.lineTo(-L * 0.8, 0);
-      ctx.lineTo(0, r * 0.7);
+      ctx.lineTo(1, -r * 0.3);
+      ctx.lineTo(-L * 0.45, 0);
+      ctx.lineTo(1, r * 0.3);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(-2, -1.5, L * 0.7, 3);
-      ctx.strokeStyle = '#e0f2fe';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
     } else if (shape === 'fireball') {
-      ctx.fillStyle = 'rgba(249, 115, 22, 0.55)';
+      // Ignis's Roaring Dragon Fireball
+      ctx.fillStyle = 'rgba(22,163,74,0.48)';
       ctx.beginPath();
-      ctx.moveTo(-r * 2.6, 0);
-      ctx.lineTo(-r * 0.2, -r * 0.9);
-      ctx.lineTo(-r * 0.2, r * 0.9);
-      ctx.closePath();
+      ctx.moveTo(-r * 2.9, 0);
+      ctx.quadraticCurveTo(-r * 1.1, -r * 1.25, 0, -r * 0.95);
+      ctx.arc(0, 0, r * 0.95, -Math.PI / 2, Math.PI / 2);
+      ctx.quadraticCurveTo(-r * 1.1, r * 1.25, -r * 2.9, 0);
       ctx.fill();
+
       ctx.fillStyle = pr.color;
       ctx.beginPath();
-      ctx.arc(0, 0, r * 0.95, 0, Math.PI * 2);
+      ctx.arc(0, 0, r * 0.88, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#fef08a';
       ctx.beginPath();
-      ctx.arc(r * 0.15, 0, r * 0.45, 0, Math.PI * 2);
+      ctx.arc(r * 0.18, 0, r * 0.46, 0, Math.PI * 2);
       ctx.fill();
     } else if (shape === 'lance') {
-      const L = 14 + r * 1.1;
-      ctx.fillStyle = pr.color;
-      ctx.fillRect(-L, -1.8, L * 1.5, 3.6);
-      ctx.fillStyle = '#ffffff';
+      // Vael / Garan Winged Celestial Golden Spear
+      const L = 15 + r * 1.05;
+      ctx.strokeStyle = 'rgba(253,224,71,0.45)';
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.moveTo(L * 0.5, -5.5);
-      ctx.lineTo(L * 0.5 + 12, 0);
-      ctx.lineTo(L * 0.5, 5.5);
+      ctx.moveTo(-L * 1.35, 0);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(-L * 0.85, -1.8, L * 1.35, 3.6);
+      // Golden cross-wings
+      ctx.beginPath();
+      ctx.moveTo(L * 0.35, -7);
+      ctx.lineTo(L * 0.55, 0);
+      ctx.lineTo(L * 0.35, 7);
+      ctx.lineTo(L * 0.45, 0);
       ctx.closePath();
       ctx.fill();
-    } else if (shape === 'wave') {
-      ctx.strokeStyle = pr.color;
-      ctx.lineWidth = Math.max(4, r * 0.55);
+      // White-gold piercing spearhead
+      ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(-r * 0.8, 0, r * 1.7, -0.95, 0.95);
+      ctx.moveTo(L * 0.45, -4.8);
+      ctx.lineTo(L + 10, 0);
+      ctx.lineTo(L * 0.45, 4.8);
+      ctx.closePath();
+      ctx.fill();
+    } else if (shape === 'shadow_blade') {
+      // Raka's Spinning Shadow Crescent Blade
+      ctx.rotate(this.time * 14);
+      ctx.fillStyle = '#581c87';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.15, -1.35, 1.35);
+      ctx.quadraticCurveTo(r * 0.25, 0, r * 0.8, -r * 0.85);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#f5d0fe';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.15, -1.25, 1.25);
       ctx.stroke();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.5;
+    } else if (shape === 'fire_slash' || shape === 'thunder_wave' || shape === 'wave') {
+      // Kael's Magma Slash / Damian's Thunder Shock Crescent
+      const isThunder = shape === 'thunder_wave';
+      const outerCol = isThunder ? '#38bdf8' : (shape === 'fire_slash' ? '#f97316' : pr.color);
+      const coreCol = isThunder ? '#fef08a' : '#fde047';
+      ctx.fillStyle = outerCol;
+      ctx.beginPath();
+      ctx.arc(-r * 0.7, 0, r * 1.65, -1.05, 1.05);
+      ctx.quadraticCurveTo(r * 0.3, 0, -r * 0.7 + Math.cos(-1.05) * r * 1.65, Math.sin(-1.05) * r * 1.65);
+      ctx.fill();
+      ctx.strokeStyle = coreCol;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(-r * 0.7, 0, r * 1.62, -0.95, 0.95);
       ctx.stroke();
     } else {
       ctx.fillStyle = pr.color;
-      ctx.fillRect(-r * 0.6, -r * 0.6, r * 1.2, r * 1.2);
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2);
+      ctx.fill();
     }
     ctx.restore();
   }

@@ -1351,10 +1351,182 @@ img {
 .loading-status { font-size: 11px; color: var(--accent-cyan); font-weight: 700; }
 .loading-tip { font-size: 10px; color: #cbd5e1; background: rgba(9,7,18,0.65); border: 1px solid #334155; padding: 6px 10px; line-height: 1.4; width: 100%; }
 @keyframes eclipsePulse { 0%, 100% { transform: scale(1); box-shadow: 0 0 14px rgba(250,204,21,0.35); } 50% { transform: scale(1.07); box-shadow: 0 0 26px rgba(192,132,252,0.75); } }
-.shop-panel { pointer-events:auto; align-self:flex-start; display:flex; flex-wrap:wrap; align-items:center; gap:5px; background:rgba(22,14,6,0.92); border:2px solid #facc15; padding:5px 7px; margin-top:4px; max-width:96vw; }
-.shop-title { font-size:10px; font-weight:900; color:#fde047; width:100%; }
-.shop-btn { font-family:inherit; font-size:10px; font-weight:900; color:#fff; background:#14532d; border:2px solid #4ade80; padding:4px 7px; cursor:pointer; display:flex; flex-direction:column; align-items:center; line-height:1.2; }
-.shop-btn small { color:#fde047; font-size:9px; }
-.shop-btn.poor { background:#3f1d1d; border-color:#f87171; }
-.shop-btn.maxed { background:#1e293b; border-color:#64748b; opacity:0.7; }
-.shop-btn:active { transform:scale(0.94); }
+/* MOBILE-FRIENDLY LABIRIN MERCHANT SHOP DRAWER */
+.shop-panel {
+  pointer-events: auto;
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 26;
+  width: min(440px, calc(100vw - 380px));
+  min-width: 310px;
+  background: linear-gradient(180deg, rgba(24, 15, 38, 0.96), rgba(12, 9, 22, 0.97));
+  border: 2px solid #facc15;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.78), 0 0 14px rgba(250, 204, 21, 0.3);
+  padding: 7px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  touch-action: manipulation;
+}
+.shop-panel.minimized {
+  width: auto;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.shop-reopen-pill {
+  pointer-events: auto;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 900;
+  color: #1c1917;
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+  border: 2px solid #ffffff;
+  padding: 8px 14px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.65);
+  touch-action: manipulation;
+}
+.shop-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-bottom: 1px solid rgba(250, 204, 21, 0.3);
+  padding-bottom: 4px;
+}
+.shop-head-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.shop-title {
+  font-size: 11px;
+  font-weight: 900;
+  color: #fde047;
+  letter-spacing: 0.5px;
+}
+.shop-persist-badge {
+  font-size: 9px;
+  font-weight: 900;
+  color: #86efac;
+  background: rgba(20, 83, 45, 0.75);
+  border: 1px solid #4ade80;
+  padding: 1px 5px;
+}
+.shop-head-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.shop-coin-pill {
+  font-size: 12px;
+  font-weight: 900;
+  color: #fde047;
+  background: rgba(9, 7, 18, 0.85);
+  border: 1.5px solid #facc15;
+  padding: 2px 7px;
+}
+.shop-close-btn {
+  width: 26px;
+  height: 26px;
+  background: rgba(51, 65, 85, 0.85);
+  border: 1.5px solid #94a3b8;
+  color: #f8fafc;
+  font-weight: 900;
+  font-size: 12px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+}
+.shop-grid-btns {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.shop-btn {
+  font-family: inherit;
+  color: #fff;
+  background: linear-gradient(180deg, #166534, #14532d);
+  border: 2px solid #4ade80;
+  padding: 6px 8px;
+  min-height: 46px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  text-align: left;
+  touch-action: manipulation;
+}
+.shop-btn-top, .shop-btn-bot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+}
+.shop-item-name {
+  font-size: 11px;
+  font-weight: 900;
+  color: #f8fafc;
+}
+.shop-item-lv {
+  font-size: 9px;
+  font-weight: 900;
+  color: #bae6fd;
+}
+.shop-item-sub {
+  font-size: 9px;
+  color: #cbd5e1;
+}
+.shop-item-price {
+  font-size: 11px;
+  font-weight: 900;
+  color: #fde047;
+  white-space: nowrap;
+}
+.shop-btn.poor {
+  background: linear-gradient(180deg, #451a1a, #2c1010);
+  border-color: #f87171;
+}
+.shop-btn.poor .shop-item-price {
+  color: #fca5a5;
+}
+.shop-btn.maxed {
+  background: #1e293b;
+  border-color: #64748b;
+  opacity: 0.72;
+}
+.shop-btn:active {
+  transform: scale(0.96);
+}
+@media (max-width: 680px) and (orientation: portrait) {
+  .shop-panel {
+    width: min(365px, 94vw);
+    min-width: 0;
+    bottom: 168px;
+  }
+}
+@media (max-height: 520px) and (orientation: landscape) {
+  .shop-panel {
+    bottom: 8px;
+    width: min(415px, calc(100vw - 365px));
+    min-width: 280px;
+    padding: 5px 7px;
+    gap: 4px;
+  }
+  .shop-btn {
+    min-height: 41px;
+    padding: 4px 6px;
+  }
+  .shop-item-name { font-size: 10px; }
+  .shop-item-sub { font-size: 8.5px; }
+}
